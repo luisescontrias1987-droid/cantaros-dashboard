@@ -47,8 +47,8 @@ export default function Panel({ query, onNavigate }) {
   const rows = useMemo(() => productAgg(d.salesRows, d.productsByClave, d.salesDesc), [d.salesRows, d.productsByClave, d.salesDesc]);
   const groups = useMemo(() => groupNetAgg(d.salesRows, d.productsByClave), [d.salesRows, d.productsByClave]);
   const groupTop = useMemo(() => groupTopAgg(d.salesRows, d.productsByClave), [d.salesRows, d.productsByClave]);
-  const barSum = useMemo(() => d.invSummaryFor('barra'), [d.invResumen, d.invWeekBarra, d.invBarra]);
-  const cocSum = useMemo(() => d.invSummaryFor('cocina'), [d.invResumen, d.invWeekCocina, d.invCocina]);
+  const barSum = useMemo(() => d.invSummaryFor('barra'), [d.invResumen, d.invViewWeekBarra, d.invBarra]);
+  const cocSum = useMemo(() => d.invSummaryFor('cocina'), [d.invResumen, d.invViewWeekCocina, d.invCocina]);
 
   const filtered = useMemo(() => {
     let r = rows;
