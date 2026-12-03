@@ -34,6 +34,7 @@ import {
   mondayOf,
   num,
   parseWeekRef,
+  prevWeekMonday,
   reservationsRangeTitle,
   toISODate,
   weekDays,
@@ -43,7 +44,7 @@ import {
   weekStartFromPeriodStart,
 } from '../lib/utils.js';
 import { POS_MAP } from '../lib/posMap.js';
-import { invSummary, periodRange, pickInvWeek } from '../lib/period.js';
+import { invSummary, periodRange } from '../lib/period.js';
 
 const DashboardContext = createContext(null);
 
@@ -67,8 +68,12 @@ export function DashboardProvider({ children }) {
   const [invResumen, setInvResumen] = useState([]);
   const [invBarra, setInvBarra] = useState([]);
   const [invCocina, setInvCocina] = useState([]);
-  const [invWeekBarra, setInvWeekBarra] = useState(FALLBACK_INV_WEEK);
-  const [invWeekCocina, setInvWeekCocina] = useState(FALLBACK_INV_WEEK);
+  // Semana visible de inventario por área: independiente de la semana
+  // global del Panel (como horariosWeek / reservacionesWeek). Solo se
+  // inicializa en loadAll mientras siga en FALLBACK_INV_WEEK; después
+  // solo la cambia el usuario (desplegable) o una subida.
+  const [invViewWeekBarra, setInvViewWeekBarra] = useState(FALLBACK_INV_WEEK);
+  const [invViewWeekCocina, setInvViewWeekCocina] = useState(FALLBACK_INV_WEEK);
   const [docs, setDocs] = useState([]);
   const [staff, setStaff] = useState([]);
   const [horarios, setHorarios] = useState([]);
@@ -87,8 +92,8 @@ export function DashboardProvider({ children }) {
   const stateRef = useRef({});
   stateRef.current = {
     weeks, selectedWeek, period, horariosWeek, products, productsByClave,
-    salesRows, salesDesc, invResumen, invBarra, invCocina, invWeekBarra,
-    invWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
+    salesRows, salesDesc, invResumen, invBarra, invCocina, invViewWeekBarra,
+    invViewWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
     reservaciones, horariosReady, loaded,
     ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir, undoStaff,
   };
@@ -144,6 +149,40 @@ export function DashboardProvider({ children }) {
     [loadReservacionesData],
   );
 
+  // Carga las filas de inventario de un área para una semana dada.
+  const loadInvArea = useCallback(async (area, week) => {
+    const table = area === 'barra' ? 'inventory_weekly' : 'inventory_cocina';
+    const setter = area === 'barra' ? setInvBarra : setInvCocina;
+    try {
+      setter((await sb(table, { select: '*', query: { week_start: 'eq.' + week }, order: 'producto.asc', limit: 1000 })) || []);
+    } catch (e) {
+      setter([]);
+    }
+  }, []);
+
+  // Semanas con inventario subido para un área, desc (desplegables).
+  const invWeeksFor = useCallback((area) => {
+    const s = stateRef.current;
+    const set = {};
+    s.invResumen.forEach((r) => {
+      if (r.area === area) set[r.week_start] = true;
+    });
+    return Object.keys(set).sort().reverse();
+  }, []);
+
+  // Cambia la semana visible de inventario de un área y carga sus filas.
+  const changeInvWeek = useCallback(
+    async (area, iso) => {
+      const p = String(iso).split('-').map(Number);
+      const monday = toISODate(mondayOf(new Date(p[0], p[1] - 1, p[2])));
+      if (area === 'barra') setInvViewWeekBarra(monday);
+      else setInvViewWeekCocina(monday);
+      await loadInvArea(area, monday);
+      return monday;
+    },
+    [loadInvArea],
+  );
+
   const loadWeekData = useCallback(async (overrides = {}) => {
     const s = stateRef.current;
     const w = overrides.week || s.selectedWeek;
@@ -168,23 +207,15 @@ export function DashboardProvider({ children }) {
     } catch (e) {
       setSalesDesc({});
     }
-    const invW = pickInvWeek(s.invResumen, 'barra', w, FALLBACK_INV_WEEK);
-    setInvWeekBarra(invW);
-    try {
-      setInvBarra((await sb('inventory_weekly', { select: '*', query: { week_start: 'eq.' + invW }, order: 'producto.asc', limit: 1000 })) || []);
-    } catch (e) {
-      setInvBarra([]);
-    }
-    const invWC = pickInvWeek(s.invResumen, 'cocina', w, FALLBACK_INV_WEEK);
-    setInvWeekCocina(invWC);
-    try {
-      setInvCocina((await sb('inventory_cocina', { select: '*', query: { week_start: 'eq.' + invWC }, order: 'producto.asc', limit: 1000 })) || []);
-    } catch (e) {
-      setInvCocina([]);
-    }
+    // El inventario se carga según la semana visible de cada área, NO
+    // derivada de la semana global del Panel.
+    const invW = overrides.invBarraWeek || s.invViewWeekBarra || FALLBACK_INV_WEEK;
+    await loadInvArea('barra', invW);
+    const invWC = overrides.invCocinaWeek || s.invViewWeekCocina || FALLBACK_INV_WEEK;
+    await loadInvArea('cocina', invWC);
     await loadHorariosData();
     await loadReservacionesData();
-  }, [loadHorariosData, loadReservacionesData]);
+  }, [loadHorariosData, loadReservacionesData, loadInvArea]);
 
   const buildWeekList = useCallback((weeksArr, invArr, current) => {
     const all = {};
@@ -227,7 +258,25 @@ export function DashboardProvider({ children }) {
       setStatusText('En vivo · Supabase');
       const { selected } = buildWeekList(w, inv, stateRef.current.selectedWeek);
       setSelectedWeek(selected);
-      await loadWeekData({ week: selected });
+      // La semana visible de inventario solo se inicializa mientras siga
+      // en FALLBACK_INV_WEEK (primera carga): una vez que el usuario la
+      // cambió o una subida la fijó, loadAll no la pisa. Se inicializa a
+      // la última semana con inventario de cada área.
+      const latestInvWeek = (area) => {
+        const list = inv
+          .filter((r) => r.area === area)
+          .map((r) => r.week_start)
+          .sort()
+          .reverse();
+        return list[0] || FALLBACK_INV_WEEK;
+      };
+      const effBarra =
+        stateRef.current.invViewWeekBarra === FALLBACK_INV_WEEK ? latestInvWeek('barra') : stateRef.current.invViewWeekBarra;
+      const effCocina =
+        stateRef.current.invViewWeekCocina === FALLBACK_INV_WEEK ? latestInvWeek('cocina') : stateRef.current.invViewWeekCocina;
+      if (stateRef.current.invViewWeekBarra === FALLBACK_INV_WEEK) setInvViewWeekBarra(effBarra);
+      if (stateRef.current.invViewWeekCocina === FALLBACK_INV_WEEK) setInvViewWeekCocina(effCocina);
+      await loadWeekData({ week: selected, invBarraWeek: effBarra, invCocinaWeek: effCocina });
     } catch (e) {
       setLiveError(e);
       setLive(false);
@@ -430,8 +479,10 @@ export function DashboardProvider({ children }) {
     async ({ file, area, week }) => {
       const meta = await readSpreadsheetWithMeta(file);
       const rows = meta.rows;
-      const detected = parseWeekRef(meta.sheetName, stateRef.current.selectedWeek);
-      if (detected) week = detected;
+      // La semana elegida en el formulario es la autoridad: el nombre de
+      // la hoja o del archivo ya no la sobrescribe. Si no viene semana,
+      // la semana ISO anterior (la que acaba de cerrar).
+      if (!week) week = prevWeekMonday();
       const headerAt = findHeaderRow(rows, 'producto');
       if (headerAt === -1) throw new Error('El archivo no trae la columna PRODUCTO.');
       const idx = headerIndex(rows[headerAt]);
@@ -489,11 +540,14 @@ export function DashboardProvider({ children }) {
         });
       }
       await loadAll();
+      // Tras subir, la vista de inventario de esa área cambia a la semana
+      // subida, para que se vea el contenido del archivo recién subido.
+      await changeInvWeek(area, week);
       const perdido = out.reduce((a, r) => a + r.perdido_pesos, 0);
       const sobrante = out.reduce((a, r) => a + r.sobrante_pesos, 0);
-      return { week, detected, total: out.length, perdido, sobrante };
+      return { week, total: out.length, perdido, sobrante };
     },
-    [loadAll],
+    [loadAll, changeInvWeek],
   );
 
   /* ---------------- eliminar semana de ventas (PIN en la UI) ---------------- */
@@ -755,7 +809,7 @@ export function DashboardProvider({ children }) {
       live, liveError, configNeeded, statusText,
       weeks, selectedWeek, period, horariosWeek,
       products, productsByClave, salesRows, salesDesc,
-      invResumen, invBarra, invCocina, invWeekBarra, invWeekCocina,
+      invResumen, invBarra, invCocina, invViewWeekBarra, invViewWeekCocina,
       docs, staff, horarios, eventos, horariosReady, loaded,
       reservacionesWeek, reservaciones,
       ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir,
@@ -764,6 +818,7 @@ export function DashboardProvider({ children }) {
       setWaiterWeek, setWaiterSortDir,
       boot, loadAll, loadWeekData, loadHorariosData, loadReservacionesData,
       changeWeek, changePeriod, changeHorariosWeek, changeReservacionesWeek,
+      changeInvWeek, invWeeksFor,
       refreshWaiterSales, submitWaiterSale, deleteWaiterSale,
       uploadPOS, uploadInventory,
       refreshUploadedWeeks, deleteWeek,
@@ -774,19 +829,20 @@ export function DashboardProvider({ children }) {
         invSummary(
           stateRef.current.invResumen,
           area,
-          area === 'barra' ? stateRef.current.invWeekBarra : stateRef.current.invWeekCocina,
+          area === 'barra' ? stateRef.current.invViewWeekBarra : stateRef.current.invViewWeekCocina,
           area === 'barra' ? stateRef.current.invBarra : stateRef.current.invCocina,
         ),
     }),
     [
       live, liveError, configNeeded, statusText, weeks, selectedWeek, period,
       horariosWeek, products, productsByClave, salesRows, salesDesc, invResumen,
-      invBarra, invCocina, invWeekBarra, invWeekCocina, docs, staff, horarios,
+      invBarra, invCocina, invViewWeekBarra, invViewWeekCocina, docs, staff, horarios,
       eventos, horariosReady, loaded, reservacionesWeek, reservaciones,
       ventasMeseroAll, waiterWeeks, waiterWeek,
       waiterSortDir, undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
       loadReservacionesData, changeWeek, changePeriod, changeHorariosWeek,
-      changeReservacionesWeek, refreshWaiterSales, submitWaiterSale,
+      changeReservacionesWeek, changeInvWeek, invWeeksFor,
+      refreshWaiterSales, submitWaiterSale,
       deleteWaiterSale, uploadPOS, uploadInventory, refreshUploadedWeeks,
       deleteWeek, reloadDocs, uploadDoc, deleteDoc, saveShift, saveStaffEdit,
       deleteStaff, undoStaffChange, submitStaff, submitEvent, deleteEvent,

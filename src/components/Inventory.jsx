@@ -28,8 +28,16 @@ export default function Inventory({ area, query }) {
   const [q, setQ] = useState('');
 
   const rowsRaw = area === 'barra' ? d.invBarra : d.invCocina;
-  const invWeek = area === 'barra' ? d.invWeekBarra : d.invWeekCocina;
+  const invWeek = area === 'barra' ? d.invViewWeekBarra : d.invViewWeekCocina;
   const summary = d.invSummaryFor(area);
+
+  // Semanas con inventario para esta área, desc. La semana visible
+  // siempre está entre las opciones aunque aún no tenga resumen.
+  const invWeekOptions = useMemo(() => {
+    const list = d.invWeeksFor(area);
+    if (list.indexOf(invWeek) === -1) return [invWeek].concat(list);
+    return list;
+  }, [area, invWeek, d.invResumen, d.invWeeksFor]);
 
   const rows = useMemo(() => {
     let r = rowsRaw.map(rowDerived);
@@ -62,10 +70,18 @@ export default function Inventory({ area, query }) {
 
   return (
     <div className="space-y-5">
-      <div className="glass-card rounded-3xl px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <p className="text-sm font-bold text-slate-900 dark:text-white">
-          Inventario de {area === 'barra' ? 'barra' : 'cocina'} · {weekLabel(invWeek)}
-        </p>
+      <div className="glass-card rounded-3xl px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <p className="text-sm font-bold text-slate-900 dark:text-white">Inventario de {area === 'barra' ? 'barra' : 'cocina'}</p>
+        <label className="block w-full sm:w-72">
+          <span className="sr-only">Semana</span>
+          <select value={invWeek} onChange={(e) => d.changeInvWeek(area, e.target.value)} className="input" aria-label="Semana de inventario">
+            {invWeekOptions.map((w) => (
+              <option key={w} value={w}>
+                {weekLabel(w)}
+              </option>
+            ))}
+          </select>
+        </label>
         <p className="text-sm text-slate-500 dark:text-slate-400">
           {fmtNum(summary.productos)} productos · se sube cada semana desde Captura (archivo .csv, .xls o .xlsx).
         </p>

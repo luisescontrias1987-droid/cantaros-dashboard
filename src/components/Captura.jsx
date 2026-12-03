@@ -5,7 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Upload, Trash2, ArrowUpDown, Banknote, Pencil } from 'lucide-react';
 import { useDashboard } from '../store/DashboardContext.jsx';
-import { fmtMoney, num, weekLabel, weekNum } from '../lib/utils.js';
+import { fmtMoney, num, prevWeekMonday, recentWeekMondays, weekLabel, weekNum } from '../lib/utils.js';
 import { EmptyState, Modal, PinModal, SectionTitle } from './ui.jsx';
 
 export default function Captura() {
@@ -15,7 +15,8 @@ export default function Captura() {
   const [status, setStatus] = useState('');
   const [invFile, setInvFile] = useState(null);
   const [invArea, setInvArea] = useState('barra');
-  const [invWeek, setInvWeek] = useState(d.invWeekBarra);
+  // Por defecto, la semana ISO anterior (la que acaba de cerrar).
+  const [invWeek, setInvWeek] = useState(() => prevWeekMonday());
   const [invStatus, setInvStatus] = useState('');
   const [editTarget, setEditTarget] = useState(null); // { staffId, name, weekTotal }
   const [editTotal, setEditTotal] = useState('');
@@ -55,6 +56,26 @@ export default function Captura() {
       })
       .sort((a, b) => d.waiterSortDir * (a.weekTotal - b.weekTotal));
   }, [d.ventasMeseroAll, d.waiterWeek, d.waiterSortDir]);
+
+  // Semanas del desplegable: unión de las semanas con inventario del
+  // área elegida + la semana actual y las 7 anteriores, desc.
+  const invWeekOptions = useMemo(() => {
+    const set = {};
+    d.invWeeksFor(invArea).forEach((w) => {
+      set[w] = true;
+    });
+    recentWeekMondays(8).forEach((w) => {
+      set[w] = true;
+    });
+    return Object.keys(set).sort().reverse();
+  }, [invArea, d.invResumen, d.invWeeksFor]);
+
+  // Si al cambiar de área la semana elegida ya no está entre las
+  // opciones, vuelve a la semana anterior (la que acaba de cerrar).
+  useEffect(() => {
+    if (!invWeekOptions.includes(invWeek)) setInvWeek(prevWeekMonday());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invWeekOptions]);
 
   const submitSale = async (e) => {
     e.preventDefault();
@@ -124,8 +145,7 @@ export default function Captura() {
       const res = await d.uploadInventory({ file: invFile, area: invArea, week: invWeek });
       setInvStatus(
         'Inventario de ' + (invArea === 'barra' ? 'barra' : 'cocina') + ' subido: ' + res.total + ' productos en la ' +
-          weekLabel(res.week) + '. Perdido ' + fmtMoney(res.perdido) + ' · Sobrante ' + fmtMoney(res.sobrante) + '.' +
-          (res.detected ? ' Semana detectada del nombre de la hoja/archivo.' : ''),
+          weekLabel(res.week) + '. Perdido ' + fmtMoney(res.perdido) + ' · Sobrante ' + fmtMoney(res.sobrante) + '.',
       );
     } catch (err) {
       setInvStatus('No se pudo subir: ' + (err.message || err));
@@ -248,8 +268,14 @@ export default function Captura() {
             </select>
           </label>
           <label className="block">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Semana (lunes)</span>
-            <input type="date" value={invWeek} onChange={(e) => setInvWeek(e.target.value)} className="input mt-1" />
+            <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Semana</span>
+            <select value={invWeek} onChange={(e) => setInvWeek(e.target.value)} className="input mt-1">
+              {invWeekOptions.map((w) => (
+                <option key={w} value={w}>
+                  {weekLabel(w)}
+                </option>
+              ))}
+            </select>
           </label>
           <div className="flex items-end">
             <button type="submit" className="btn-primary w-full justify-center" disabled={busy}>

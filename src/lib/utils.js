@@ -71,6 +71,28 @@ export function mondayOf(d) {
 export function toISODate(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+// Lunes de la semana ISO actual y de la anterior (la semana que acaba
+// de cerrar: es la que normalmente se sube). 2026-12-03 (jue) → actual
+// 2026-11-30 (Semana 49), anterior 2026-11-23 (Semana 48).
+export function currentWeekMonday() {
+  return toISODate(mondayOf(new Date()));
+}
+export function prevWeekMonday() {
+  const m = mondayOf(new Date());
+  m.setDate(m.getDate() - 7);
+  return toISODate(m);
+}
+// Lunes de la semana actual y de las `count - 1` anteriores, desc.
+export function recentWeekMondays(count) {
+  const out = [];
+  const m = mondayOf(new Date());
+  for (let i = 0; i < count; i++) {
+    const d = new Date(m);
+    d.setDate(m.getDate() - i * 7);
+    out.push(toISODate(d));
+  }
+  return out;
+}
 export function weekDays(iso) {
   const p = String(iso).split('-').map(Number);
   const base = new Date(p[0], p[1] - 1, p[2]);

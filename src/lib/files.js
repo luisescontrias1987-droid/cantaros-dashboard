@@ -76,11 +76,25 @@ export function parseReportPeriod(rows) {
   return { start, end };
 }
 
+// Normaliza un encabezado para buscarlo por nombre: minúsculas, espacios a
+// guion bajo y fuera todo lo demás ("Costo unitario ($)" -> "costo_unitario").
+// Sin esto, un encabezado con paréntesis o $ no empataba y esa columna se
+// leía como vacía (el costo llegaba en 0 y todo el inventario valía $0).
+function normHeader(h) {
+  return String(h)
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '_')
+    .replace(/[^a-z0-9_áéíóúñü]/g, '')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
 export function findHeaderRow(rows, wanted) {
   // El CSV puede traer filas de título antes del encabezado: buscar la
   // primera fila que contenga la columna buscada.
   for (let i = 0; i < rows.length; i++) {
-    const norm = rows[i].map((c) => String(c).trim().toLowerCase().replace(/\s+/g, '_'));
+    const norm = rows[i].map((c) => normHeader(c));
     if (norm.indexOf(wanted) !== -1) return i;
   }
   return -1;
@@ -89,7 +103,7 @@ export function findHeaderRow(rows, wanted) {
 export function headerIndex(header) {
   const map = {};
   header.forEach((h, i) => {
-    map[String(h).trim().toLowerCase().replace(/\s+/g, '_')] = i;
+    map[normHeader(h)] = i;
   });
   return map;
 }
