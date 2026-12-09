@@ -1,5 +1,10 @@
 // Selector de tema con animación líquida (framer-motion, spring suave).
 // - ThemeSelector: botón desplegable para el header (desktop y móvil).
+//   El botón muestra siempre el icono del tema actual (luna/sol/gotas);
+//   el swatch (3 bolitas) y el nombre corto solo desde sm, para que en
+//   móvil se entienda qué es el control. En <640px el menú se desplaza
+//   para alinear su borde derecho con el del header (ver comentario
+//   junto al menú) y no salirse de la pantalla.
 //   Al abrir, el menú emerge del botón con morph de border-radius tipo
 //   gota/blob y la píldora compartida (layoutId) se desliza entre opciones.
 // - ThemeList: lista vertical para el sidebar, con la misma píldora.
@@ -64,6 +69,7 @@ export function ThemeSelector({ theme, onChange, pillId }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   const current = themeById(theme);
+  const CurrentIcon = ICONS[current.icon] || Droplets;
 
   useEffect(() => {
     if (!open) return;
@@ -91,9 +97,12 @@ export function ThemeSelector({ theme, onChange, pillId }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Cambiar tema"
-        className="flex items-center gap-2 rounded-full px-2.5 py-2 text-slate-600 hover:bg-white/60 dark:text-slate-200 dark:hover:bg-white/10 min-h-[44px] cursor-pointer"
+        className="flex items-center gap-2 rounded-full bg-white/45 dark:bg-white/10 px-2.5 py-2 text-slate-600 hover:bg-white/60 dark:text-slate-200 dark:hover:bg-white/15 min-h-[44px] cursor-pointer ring-1 ring-black/5 dark:ring-white/15"
       >
-        <ThemeSwatch theme={current} />
+        <CurrentIcon size={18} className="shrink-0 text-cyan-600 dark:text-cyan-300" aria-hidden="true" />
+        <span className="hidden sm:flex shrink-0">
+          <ThemeSwatch theme={current} />
+        </span>
         <span className="hidden sm:block text-sm font-bold">{current.short}</span>
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex">
           <ChevronDown size={15} />
@@ -101,6 +110,15 @@ export function ThemeSelector({ theme, onChange, pillId }) {
       </button>
       <AnimatePresence>
         {open && (
+          // En móvil el botón de tema NO está en el borde derecho: después
+          // va el botón de salir (logo 40px + icono, 72px) con un gap de
+          // 8px. Por eso en <640px el menú se desplaza 80px a la derecha
+          // para que su borde derecho coincida con el borde del header y
+          // nunca se salga de la pantalla (en 320px quedaría cortado por
+          // la izquierda si se anclara al botón). Desde sm el botón sí
+          // está cerca del borde y el menú se ancla a él como antes.
+          // El ancho nunca pasa de 100vw - 2rem. El header (.glass-card)
+          // no tiene overflow, así que el menú no se recorta.
           <motion.div
             key="theme-menu"
             role="menu"
@@ -110,7 +128,7 @@ export function ThemeSelector({ theme, onChange, pillId }) {
             exit={{ opacity: 0, scale: 0.6, y: -8, borderRadius: '50% 50% 50% 50% / 50% 50% 50% 50%' }}
             transition={SPRING}
             style={{ transformOrigin: 'top right' }}
-            className="absolute right-0 top-full mt-2 w-64 z-50 glass-strong rounded-[20px] p-2 shadow-2xl"
+            className="absolute right-[-80px] sm:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-50 glass-strong rounded-[20px] p-2 shadow-2xl"
           >
             <p className="px-3 pt-2 pb-1 text-[11px] font-bold tracking-widest uppercase text-slate-400 dark:text-slate-500">
               Tema
