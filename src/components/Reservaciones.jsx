@@ -14,7 +14,7 @@ import { drawReservationsCanvas } from '../lib/canvas.js';
 import { printReservationsPDF } from '../lib/print.js';
 import { Modal, WeekStepper } from './ui.jsx';
 
-export default function Reservaciones() {
+export default function Reservaciones({ canDelete = true }) {
   const d = useDashboard();
   const [evForm, setEvForm] = useState({ dia: '', hora: '19:00', titulo: '', tipo: 'Posada', personas: '', anticipo: '', nota: '' });
   const [imgOpen, setImgOpen] = useState(false);
@@ -181,14 +181,16 @@ export default function Reservaciones() {
                       {e.nota ? ' — ' + e.nota : ''}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={'Eliminar reservación ' + e.titulo}
-                    onClick={() => d.deleteEvent(e.id, d.reservacionesWeek)}
-                    className="rounded-full p-2 text-red-500 hover:bg-red-500/10 min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
-                  >
-                    <Trash2 size={17} />
-                  </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      aria-label={'Eliminar reservación ' + e.titulo}
+                      onClick={() => d.deleteEvent(e.id, d.reservacionesWeek)}
+                      className="rounded-full p-2 text-red-500 hover:bg-red-500/10 min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  )}
                 </li>
               );
             })}
