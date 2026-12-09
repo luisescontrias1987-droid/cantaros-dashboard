@@ -30,8 +30,11 @@ import {
 import {
   AREAS,
   DIAS,
+  ESTADO_RESERVA,
+  ESTADO_VISITA,
   MESES,
   fmtDateDMY,
+  fmtHour12,
   mondayOf,
   num,
   parseWeekRef,
@@ -81,6 +84,9 @@ export function DashboardProvider({ children }) {
   const [eventos, setEventos] = useState([]);
   const [reservacionesWeek, setReservacionesWeek] = useState(() => toISODate(mondayOf(new Date())));
   const [reservaciones, setReservaciones] = useState([]);
+  // Bitácora de recepción: visitas sin reservación (walk-ins) de la
+  // semana visible de Reservaciones.
+  const [visitas, setVisitas] = useState([]);
   const [horariosReady, setHorariosReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
   // Ventas por vendedor (reporte "productos vendidos por mesero"):
@@ -98,6 +104,7 @@ export function DashboardProvider({ children }) {
     invViewWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
     reservaciones, horariosReady, loaded,
     vendedorWeeks, vendedorWeek, vendedorRows, undoStaff,
+    visitas,
   };
 
   const setStatus = useCallback((ok, msg) => {
@@ -140,15 +147,46 @@ export function DashboardProvider({ children }) {
     }
   }, []);
 
+  // Lunes ISO de una fecha (para recargar las visitas de la semana a la
+  // que pertenece una fecha); si no hay fecha válida, la semana visible.
+  const mondayOfFecha = (fecha, fallback) => {
+    const p = String(fecha || '').split('-').map(Number);
+    if (p.length < 3 || !p[0]) return fallback;
+    return toISODate(mondayOf(new Date(p[0], p[1] - 1, p[2])));
+  };
+
+  // Bitácora de recepción: visitas sin reservación cuya fecha cae en la
+  // semana visible de Reservaciones, ordenadas por fecha y hora.
+  const loadVisitasData = useCallback(async (weekOverride) => {
+    const s = stateRef.current;
+    const week = weekOverride || s.reservacionesWeek;
+    const days = weekDays(week);
+    const gte = toISODate(days[0]);
+    const lte = toISODate(days[6]);
+    try {
+      setVisitas(
+        (await sb('visitas_recepcion', {
+          select: '*',
+          query: { fecha: ['gte.' + gte, 'lte.' + lte] },
+          order: 'fecha.asc,hora_llegada.asc',
+          limit: 500,
+        })) || [],
+      );
+    } catch (e) {
+      setVisitas([]);
+    }
+  }, []);
+
   const changeReservacionesWeek = useCallback(
     async (iso) => {
       const p = iso.split('-').map(Number);
       const monday = toISODate(mondayOf(new Date(p[0], p[1] - 1, p[2])));
       setReservacionesWeek(monday);
       await loadReservacionesData(monday);
+      await loadVisitasData(monday);
       return monday;
     },
-    [loadReservacionesData],
+    [loadReservacionesData, loadVisitasData],
   );
 
   // Carga las filas de inventario de un área para una semana dada.
@@ -217,7 +255,8 @@ export function DashboardProvider({ children }) {
     await loadInvArea('cocina', invWC);
     await loadHorariosData();
     await loadReservacionesData();
-  }, [loadHorariosData, loadReservacionesData, loadInvArea]);
+    await loadVisitasData();
+  }, [loadHorariosData, loadReservacionesData, loadVisitasData, loadInvArea]);
 
   const buildWeekList = useCallback((weeksArr, invArr, current) => {
     const all = {};
@@ -757,6 +796,17 @@ export function DashboardProvider({ children }) {
     [loadHorariosData, loadReservacionesData],
   );
 
+  // Edita una reservación (PATCH por id): cambia cualquier campo, incluido
+  // el estado. La cancelación no borra la ficha, solo cambia su estado.
+  const updateEvent = useCallback(
+    async (id, body) => {
+      await sb('eventos', { method: 'PATCH', query: { id: 'eq.' + id }, body });
+      await loadReservacionesData(body.week_start || stateRef.current.reservacionesWeek);
+      await loadHorariosData();
+    },
+    [loadHorariosData, loadReservacionesData],
+  );
+
   const deleteEvent = useCallback(
     async (id, week) => {
       await sb('eventos', { method: 'DELETE', query: { id: 'eq.' + id } });
@@ -764,6 +814,31 @@ export function DashboardProvider({ children }) {
       await loadHorariosData();
     },
     [loadHorariosData, loadReservacionesData],
+  );
+
+  /* ---------------- bitácora de recepción (walk-ins) ---------------- */
+  const submitVisita = useCallback(
+    async (body) => {
+      await sb('visitas_recepcion', { method: 'POST', body, prefer: 'return=representation' });
+      await loadVisitasData(mondayOfFecha(body.fecha, stateRef.current.reservacionesWeek));
+    },
+    [loadVisitasData],
+  );
+
+  const updateVisita = useCallback(
+    async (id, body) => {
+      await sb('visitas_recepcion', { method: 'PATCH', query: { id: 'eq.' + id }, body });
+      await loadVisitasData(mondayOfFecha(body.fecha, stateRef.current.reservacionesWeek));
+    },
+    [loadVisitasData],
+  );
+
+  const deleteVisita = useCallback(
+    async (id, week) => {
+      await sb('visitas_recepcion', { method: 'DELETE', query: { id: 'eq.' + id } });
+      await loadVisitasData(week);
+    },
+    [loadVisitasData],
   );
 
   const exportScheduleXLSX = useCallback(async () => {
@@ -817,17 +892,56 @@ export function DashboardProvider({ children }) {
       ['Semana ' + weekNum(s.reservacionesWeek) + ' · ' + reservationsRangeTitle(s.reservacionesWeek)],
       ['Cántaros, Cazos y Cantares · Calle Sol #840 Oriente, Ciudad Juárez'],
       [],
-      ['Día', 'Hora', 'Reservación', 'Tipo', 'Personas', 'Anticipo', 'Notas'],
+      ['Día', 'Hora', 'Reservación', 'Teléfono', 'Tipo', 'Personas', 'Mesa', 'Estado', 'Alergias', 'Canal', 'Anticipo', 'Notas'],
     ];
     s.reservaciones.forEach((e) => {
       const d = days.find((x) => toISODate(x) === e.dia);
       const label = d ? DIAS[days.indexOf(d)] + ' ' + d.getDate() + ' ' + MESES[d.getMonth()] : e.dia;
-      aoa.push([label, e.hora || '', e.titulo, e.tipo_evento || '', e.personas || '', e.anticipo != null ? num(e.anticipo) : '', e.nota || '']);
+      aoa.push([
+        label,
+        e.hora || '',
+        e.titulo,
+        e.telefono || '',
+        e.tipo_evento || '',
+        e.personas || '',
+        e.mesa || '',
+        ESTADO_RESERVA[e.estado] || 'Pendiente',
+        e.alergias || '',
+        e.canal || '',
+        e.anticipo != null ? num(e.anticipo) : '',
+        e.nota || '',
+      ]);
     });
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 34 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 36 }];
+    ws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 34 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 36 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Reservaciones');
+    // Hoja 2: bitácora de recepción (visitas sin reservación) de la misma semana.
+    const boa = [
+      ['Bitácora de recepción · Semana ' + weekNum(s.reservacionesWeek) + ' · ' + reservationsRangeTitle(s.reservacionesWeek)],
+      ['Cántaros, Cazos y Cantares · Calle Sol #840 Oriente, Ciudad Juárez'],
+      [],
+      ['Fecha', 'Hora llegada', 'Nombre', 'Mesa', 'Comensales', 'Primera visita', 'Cumpleaños', 'Teléfono', 'Alergias', 'Estado'],
+    ];
+    (s.visitas || []).forEach((v) => {
+      const d = days.find((x) => toISODate(x) === v.fecha);
+      const label = d ? DIAS[days.indexOf(d)] + ' ' + d.getDate() + ' ' + MESES[d.getMonth()] : v.fecha;
+      boa.push([
+        label,
+        fmtHour12(v.hora_llegada),
+        v.nombre || '',
+        v.mesa || '',
+        v.comensales || '',
+        v.primera_visita ? 'Sí' : 'No',
+        v.cumpleanos || '',
+        v.telefono || '',
+        v.alergias || '',
+        ESTADO_VISITA[v.estado] || 'Sentado',
+      ]);
+    });
+    const bws = XLSX.utils.aoa_to_sheet(boa);
+    bws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 22 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(wb, bws, 'Bitácora');
     const fname = 'reservaciones-semana' + weekNum(s.reservacionesWeek) + '-' + s.reservacionesWeek + '.xlsx';
     XLSX.writeFile(wb, fname);
     return fname;
@@ -840,12 +954,13 @@ export function DashboardProvider({ children }) {
       products, productsByClave, salesRows, salesDesc,
       invResumen, invBarra, invCocina, invViewWeekBarra, invViewWeekCocina,
       docs, staff, horarios, eventos, horariosReady, loaded,
-      reservacionesWeek, reservaciones,
+      reservacionesWeek, reservaciones, visitas,
       vendedorWeeks, vendedorWeek, vendedorRows,
       undoStaff,
       setLive, setStatusText, setSelectedWeek, setPeriod, setHorariosWeek,
       setVendedorWeek,
       boot, loadAll, loadWeekData, loadHorariosData, loadReservacionesData,
+      loadVisitasData,
       changeWeek, changePeriod, changeHorariosWeek, changeReservacionesWeek,
       changeInvWeek, invWeeksFor,
       refreshVendedores, uploadVendedores, deleteVendedorWeek,
@@ -853,7 +968,9 @@ export function DashboardProvider({ children }) {
       refreshUploadedWeeks, deleteWeek,
       reloadDocs, uploadDoc, deleteDoc,
       saveShift, saveStaffEdit, deleteStaff, undoStaffChange, submitStaff,
-      submitEvent, deleteEvent, exportScheduleXLSX, exportReservationsXLSX,
+      submitEvent, updateEvent, deleteEvent,
+      submitVisita, updateVisita, deleteVisita,
+      exportScheduleXLSX, exportReservationsXLSX,
       invSummaryFor: (area) =>
         invSummary(
           stateRef.current.invResumen,
@@ -867,14 +984,17 @@ export function DashboardProvider({ children }) {
       horariosWeek, products, productsByClave, salesRows, salesDesc, invResumen,
       invBarra, invCocina, invViewWeekBarra, invViewWeekCocina, docs, staff, horarios,
       eventos, horariosReady, loaded, reservacionesWeek, reservaciones,
+      visitas,
       vendedorWeeks, vendedorWeek, vendedorRows,
       undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
-      loadReservacionesData, changeWeek, changePeriod, changeHorariosWeek,
+      loadReservacionesData, loadVisitasData,
+      changeWeek, changePeriod, changeHorariosWeek,
       changeReservacionesWeek, changeInvWeek, invWeeksFor,
       refreshVendedores, uploadVendedores,
       deleteVendedorWeek, uploadPOS, uploadInventory, refreshUploadedWeeks,
       deleteWeek, reloadDocs, uploadDoc, deleteDoc, saveShift, saveStaffEdit,
-      deleteStaff, undoStaffChange, submitStaff, submitEvent, deleteEvent,
+      deleteStaff, undoStaffChange, submitStaff, submitEvent, updateEvent,
+      deleteEvent, submitVisita, updateVisita, deleteVisita,
       exportScheduleXLSX, exportReservationsXLSX,
     ],
   );
