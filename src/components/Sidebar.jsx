@@ -9,6 +9,7 @@ import {
   ChefHat,
   FileText,
   TrendingUp,
+  Trophy,
 } from 'lucide-react';
 import { ThemeList } from './ThemeSelector.jsx';
 
@@ -17,6 +18,7 @@ const GROUPS = [
     label: 'Operación',
     items: [
       { id: 'panel', label: 'Panel', icon: LayoutDashboard },
+      { id: 'vendedores', label: 'Vendedores', icon: Trophy },
       { id: 'captura', label: 'Captura', icon: ClipboardList },
       { id: 'horarios', label: 'Horarios', icon: CalendarDays },
     ],

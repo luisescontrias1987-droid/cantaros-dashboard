@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   ChefHat,
   FileText,
+  Trophy,
   X,
 } from 'lucide-react';
 
@@ -21,6 +22,7 @@ const MAIN = [
 ];
 
 const MORE = [
+  { id: 'vendedores', label: 'Vendedores', icon: Trophy },
   { id: 'cocina', label: 'Inventario cocina', icon: ChefHat },
   { id: 'documentos', label: 'Documentos', icon: FileText },
   { id: 'reservaciones', label: 'Reservaciones', icon: CalendarCheck },

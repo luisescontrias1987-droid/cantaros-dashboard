@@ -2,17 +2,18 @@
 // Vive SOLO en el Panel. Detecta la semana del periodo del propio reporte
 // ("PRODUCTOS VENDIDOS DEL 01/11/2026 AL 09/11/2026"); si no trae periodo,
 // del nombre de la hoja o del archivo; si no, de la semana elegida.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Upload, Trash2 } from 'lucide-react';
 import { useDashboard } from '../store/DashboardContext.jsx';
-import { fmtDateDMY, fmtNum, parseWeekRef, weekLabel, weekNum, weekStartFromPeriodStart } from '../lib/utils.js';
+import { fmtDateDMY, fmtNum, parseWeekRef, prevWeekMonday, recentWeekMondays, weekLabel, weekNum, weekStartFromPeriodStart } from '../lib/utils.js';
 import { parseReportPeriod, readSpreadsheetWithMeta } from '../lib/files.js';
 import { PinModal, SectionTitle } from './ui.jsx';
 
 export default function PosUpload() {
   const d = useDashboard();
   const [posFile, setPosFile] = useState(null);
-  const [posWeek, setPosWeek] = useState(d.selectedWeek);
+  // Por defecto, la semana ISO anterior (la que acaba de cerrar).
+  const [posWeek, setPosWeek] = useState(() => prevWeekMonday());
   const [posStatus, setPosStatus] = useState('');
   const [detectHint, setDetectHint] = useState('');
   const [uploaded, setUploaded] = useState([]);
@@ -25,6 +26,18 @@ export default function PosUpload() {
     d.refreshUploadedWeeks().then(setUploaded).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d.live]);
+
+  // Semanas del desplegable: la semana actual (detectada del reporte
+  // o elegida) + la actual y las 7 anteriores, desc. La detección del
+  // reporte sigue fijando el valor del desplegable al elegir archivo.
+  const posWeekOptions = useMemo(() => {
+    const set = {};
+    if (posWeek) set[posWeek] = true;
+    recentWeekMondays(8).forEach((w) => {
+      set[w] = true;
+    });
+    return Object.keys(set).sort().reverse();
+  }, [posWeek]);
 
   const onFileChange = async (f) => {
     setPosFile(f);
@@ -107,8 +120,14 @@ export default function PosUpload() {
             <input type="file" accept=".csv,.xls,.xlsx" onChange={(e) => onFileChange(e.target.files && e.target.files[0])} className="input mt-1" />
           </label>
           <label className="block">
-            <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Semana (lunes)</span>
-            <input type="date" value={posWeek} onChange={(e) => setPosWeek(e.target.value)} className="input mt-1" />
+            <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Semana</span>
+            <select value={posWeek} onChange={(e) => setPosWeek(e.target.value)} className="input mt-1">
+              {posWeekOptions.map((w) => (
+                <option key={w} value={w}>
+                  {weekLabel(w)}
+                </option>
+              ))}
+            </select>
           </label>
           <div className="flex items-end">
             <button type="submit" className="btn-primary w-full justify-center" disabled={busy}>

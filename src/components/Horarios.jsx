@@ -3,8 +3,8 @@
 // del horario (canvas), Excel y PDF.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Eye, FileSpreadsheet, FileText, MoreHorizontal,
-  Plus, Trash2, Undo2, ChevronLeft, ChevronRight,
+  Eye, FileSpreadsheet, FileText,
+  Pencil, Plus, Trash2, Undo2, ChevronLeft, ChevronRight,
 } from 'lucide-react';
 import { useDashboard } from '../store/DashboardContext.jsx';
 import {
@@ -339,11 +339,17 @@ export default function Horarios() {
                         {cellBtn(s, day, shiftMap[s.id + '|' + toISODate(day)] || '', true)}
                         <button
                           type="button"
-                          aria-label={'Opciones de ' + s.nombre}
                           onClick={() => openStaffModal(s)}
-                          className="rounded-full p-2 text-slate-500 hover:bg-white/60 dark:text-slate-300 dark:hover:bg-white/10 min-h-[44px] min-w-[44px] flex items-center justify-center shrink-0"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/70 px-2.5 py-2 text-xs font-bold text-slate-600 hover:bg-white dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/20 min-h-[40px]"
                         >
-                          <MoreHorizontal size={18} />
+                          <Pencil size={14} /> Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(s)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/10 px-2.5 py-2 text-xs font-bold text-red-600 hover:bg-red-500/20 dark:text-red-300 min-h-[40px]"
+                        >
+                          <Trash2 size={14} /> Eliminar
                         </button>
                       </li>
                     ))}
@@ -368,7 +374,7 @@ export default function Horarios() {
                     <span className="block font-normal normal-case">{dd.getDate()}</span>
                   </th>
                 ))}
-                <th className="w-10" />
+                <th className="px-2 py-2 text-right text-xs uppercase tracking-wide text-slate-400">Acciones</th>
               </tr>
             </thead>
             <tbody>
@@ -392,14 +398,22 @@ export default function Horarios() {
                           </td>
                         ))}
                         <td className="px-1 py-1.5">
-                          <button
-                            type="button"
-                            aria-label={'Opciones de ' + s.nombre}
-                            onClick={() => openStaffModal(s)}
-                            className="rounded-full p-2 text-slate-500 hover:bg-white/60 dark:text-slate-300 dark:hover:bg-white/10 min-h-[44px] min-w-[44px] flex items-center justify-center"
-                          >
-                            <MoreHorizontal size={18} />
-                          </button>
+                          <div className="flex justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openStaffModal(s)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/70 px-2.5 py-2 text-xs font-bold text-slate-600 hover:bg-white dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/20 min-h-[40px]"
+                            >
+                              <Pencil size={14} /> Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(s)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-500/10 px-2.5 py-2 text-xs font-bold text-red-600 hover:bg-red-500/20 dark:text-red-300 min-h-[40px]"
+                            >
+                              <Trash2 size={14} /> Eliminar
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
