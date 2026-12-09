@@ -22,6 +22,7 @@ import {
   headerIndex,
   invDerived,
   parseReportPeriod,
+  parseVendedoresReport,
   pick,
   readSpreadsheetWithMeta,
   ensureXLSX,
@@ -82,10 +83,11 @@ export function DashboardProvider({ children }) {
   const [reservaciones, setReservaciones] = useState([]);
   const [horariosReady, setHorariosReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [ventasMeseroAll, setVentasMeseroAll] = useState([]);
-  const [waiterWeeks, setWaiterWeeks] = useState([]);
-  const [waiterWeek, setWaiterWeek] = useState(FALLBACK_WEEK);
-  const [waiterSortDir, setWaiterSortDir] = useState(-1);
+  // Ventas por vendedor (reporte "productos vendidos por mesero"):
+  // semanas con detalle subido, semana visible y renglones de esa semana.
+  const [vendedorWeeks, setVendedorWeeks] = useState([]); // [{ week, rows, total }]
+  const [vendedorWeek, setVendedorWeek] = useState(null);
+  const [vendedorRows, setVendedorRows] = useState([]);
   const [undoStaff, setUndoStaff] = useState(null);
   const undoTimerRef = useRef(null);
 
@@ -95,7 +97,7 @@ export function DashboardProvider({ children }) {
     salesRows, salesDesc, invResumen, invBarra, invCocina, invViewWeekBarra,
     invViewWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
     reservaciones, horariosReady, loaded,
-    ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir, undoStaff,
+    vendedorWeeks, vendedorWeek, vendedorRows, undoStaff,
   };
 
   const setStatus = useCallback((ok, msg) => {
@@ -333,55 +335,82 @@ export function DashboardProvider({ children }) {
     [loadHorariosData],
   );
 
-  /* ---------------- ventas por mesero ---------------- */
-  const refreshWaiterSales = useCallback(async (weekOverride) => {
-    const s = stateRef.current;
-    if (!s.horariosReady) {
-      try {
-        await loadHorariosData();
-      } catch (e) {}
-    }
-    const all = (await sb('ventas_mesero', { select: '*', order: 'week_start.asc', limit: 1000 })) || [];
-    setVentasMeseroAll(all);
-    const weeksMap = {};
+  /* ---------------- ventas por vendedor (reporte por mesero) ---------------- */
+  // Lee las semanas con detalle subido y los renglones de la semana
+  // visible. La semana visible es independiente de la del Panel.
+  const refreshVendedores = useCallback(async (weekOverride) => {
+    const all =
+      (await sb('ventas_vendedor_detalle', {
+        select: 'week_start,total',
+        order: 'week_start.desc',
+        limit: 5000,
+      })) || [];
+    const byWeek = {};
     all.forEach((r) => {
-      weeksMap[r.week_start] = true;
+      const w = byWeek[r.week_start] || (byWeek[r.week_start] = { week: r.week_start, rows: 0, total: 0 });
+      w.rows += 1;
+      w.total = Math.round((w.total + num(r.total)) * 100) / 100;
     });
-    stateRef.current.weeks.forEach((w) => {
-      weeksMap[w.week_start] = true;
-    });
-    const list = Object.keys(weeksMap).sort().reverse();
-    if (!list.length) list.push(FALLBACK_WEEK);
-    setWaiterWeeks(list);
-    const current = weekOverride || stateRef.current.waiterWeek;
-    if (list.indexOf(current) === -1) setWaiterWeek(list[0]);
-    return all;
-  }, [loadHorariosData]);
+    const list = Object.keys(byWeek)
+      .sort()
+      .reverse()
+      .map((w) => byWeek[w]);
+    setVendedorWeeks(list);
+    const current = weekOverride || stateRef.current.vendedorWeek || (list[0] && list[0].week) || null;
+    if (current) {
+      setVendedorWeek(current);
+      setVendedorRows(
+        (await sb('ventas_vendedor_detalle', {
+          select: '*',
+          query: { week_start: 'eq.' + current },
+          order: 'fecha.asc',
+          limit: 5000,
+        })) || [],
+      );
+    } else {
+      setVendedorWeek(null);
+      setVendedorRows([]);
+    }
+    return list;
+  }, []);
 
-  const submitWaiterSale = useCallback(
-    async ({ staffId, name, week, total }) => {
-      await sb('ventas_mesero', {
-        method: 'POST',
-        body: { week_start: week, staff_id: staffId, waiter: name, total },
-        prefer: 'resolution=merge-duplicates,return=representation',
-        query: { on_conflict: 'week_start,staff_id' },
+  // Sube el reporte "productos vendidos por mesero" (.xls/.xlsx/.csv).
+  // Cada renglón lleva su semana ISO según su FECHA, así que un archivo
+  // puede cubrir varias semanas. Re-subir el mismo archivo no duplica:
+  // upsert por (week_start, folio, numcheque, movimiento).
+  const uploadVendedores = useCallback(
+    async ({ file }) => {
+      const meta = await readSpreadsheetWithMeta(file);
+      const parsed = parseVendedoresReport(meta.rows);
+      if (!parsed.rows.length) throw new Error('El archivo no trae renglones de ventas por mesero.');
+      const byWeek = {};
+      parsed.rows.forEach((r) => {
+        (byWeek[r.week_start] || (byWeek[r.week_start] = [])).push(r);
       });
-      setWaiterWeek(week);
-      await refreshWaiterSales(week);
+      for (const week of Object.keys(byWeek).sort()) {
+        const batch = byWeek[week];
+        for (let i = 0; i < batch.length; i += 40) {
+          await sb('ventas_vendedor_detalle', {
+            method: 'POST',
+            body: batch.slice(i, i + 40),
+            prefer: 'resolution=merge-duplicates,return=representation',
+            query: { on_conflict: 'week_start,folio,numcheque,movimiento' },
+          });
+        }
+      }
+      await refreshVendedores(parsed.weeks[0] && parsed.weeks[0].week);
+      return { weeks: parsed.weeks, total: parsed.rows.length, skipped: parsed.skipped };
     },
-    [refreshWaiterSales],
+    [refreshVendedores],
   );
 
-  // Borra solo la captura de ese mesero en esa semana (no la semana entera).
-  const deleteWaiterSale = useCallback(
-    async ({ week, staffId }) => {
-      await sb('ventas_mesero', {
-        method: 'DELETE',
-        query: { week_start: 'eq.' + week, staff_id: 'eq.' + staffId },
-      });
-      await refreshWaiterSales(week);
+  // Borra todos los renglones de detalle de una semana (con PIN en la UI).
+  const deleteVendedorWeek = useCallback(
+    async (week) => {
+      await sb('ventas_vendedor_detalle', { method: 'DELETE', query: { week_start: 'eq.' + week } });
+      await refreshVendedores();
     },
-    [refreshWaiterSales],
+    [refreshVendedores],
   );
 
   /* ---------------- subidas ---------------- */
@@ -812,14 +841,14 @@ export function DashboardProvider({ children }) {
       invResumen, invBarra, invCocina, invViewWeekBarra, invViewWeekCocina,
       docs, staff, horarios, eventos, horariosReady, loaded,
       reservacionesWeek, reservaciones,
-      ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir,
+      vendedorWeeks, vendedorWeek, vendedorRows,
       undoStaff,
       setLive, setStatusText, setSelectedWeek, setPeriod, setHorariosWeek,
-      setWaiterWeek, setWaiterSortDir,
+      setVendedorWeek,
       boot, loadAll, loadWeekData, loadHorariosData, loadReservacionesData,
       changeWeek, changePeriod, changeHorariosWeek, changeReservacionesWeek,
       changeInvWeek, invWeeksFor,
-      refreshWaiterSales, submitWaiterSale, deleteWaiterSale,
+      refreshVendedores, uploadVendedores, deleteVendedorWeek,
       uploadPOS, uploadInventory,
       refreshUploadedWeeks, deleteWeek,
       reloadDocs, uploadDoc, deleteDoc,
@@ -838,12 +867,12 @@ export function DashboardProvider({ children }) {
       horariosWeek, products, productsByClave, salesRows, salesDesc, invResumen,
       invBarra, invCocina, invViewWeekBarra, invViewWeekCocina, docs, staff, horarios,
       eventos, horariosReady, loaded, reservacionesWeek, reservaciones,
-      ventasMeseroAll, waiterWeeks, waiterWeek,
-      waiterSortDir, undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
+      vendedorWeeks, vendedorWeek, vendedorRows,
+      undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
       loadReservacionesData, changeWeek, changePeriod, changeHorariosWeek,
       changeReservacionesWeek, changeInvWeek, invWeeksFor,
-      refreshWaiterSales, submitWaiterSale,
-      deleteWaiterSale, uploadPOS, uploadInventory, refreshUploadedWeeks,
+      refreshVendedores, uploadVendedores,
+      deleteVendedorWeek, uploadPOS, uploadInventory, refreshUploadedWeeks,
       deleteWeek, reloadDocs, uploadDoc, deleteDoc, saveShift, saveStaffEdit,
       deleteStaff, undoStaffChange, submitStaff, submitEvent, deleteEvent,
       exportScheduleXLSX, exportReservationsXLSX,
