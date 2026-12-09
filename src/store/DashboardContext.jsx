@@ -22,6 +22,7 @@ import {
   headerIndex,
   invDerived,
   parseReportPeriod,
+  parseVendedoresReport,
   pick,
   readSpreadsheetWithMeta,
   ensureXLSX,
@@ -29,8 +30,11 @@ import {
 import {
   AREAS,
   DIAS,
+  ESTADO_RESERVA,
+  ESTADO_VISITA,
   MESES,
   fmtDateDMY,
+  fmtHour12,
   mondayOf,
   num,
   parseWeekRef,
@@ -45,6 +49,23 @@ import {
 } from '../lib/utils.js';
 import { POS_MAP } from '../lib/posMap.js';
 import { invSummary, periodRange } from '../lib/period.js';
+
+// Mapa efectivo POS: el estático (POS_MAP) + el guardado en la BD
+// (mapeo_pos); si hay conflicto, GANA LA BD. Las entradas con
+// product_clave null (ej. 10005 CLAMATO PARA CERVEZA) no cuentan
+// como mapeo: esas filas siguen en "Sin grupo".
+function effectivePosMapFrom(dbMap) {
+  const eff = {};
+  Object.keys(POS_MAP).forEach((k) => {
+    const m = POS_MAP[k];
+    if (m && m[0]) eff[k] = m;
+  });
+  Object.keys(dbMap || {}).forEach((k) => {
+    const m = dbMap[k];
+    if (m && m[0]) eff[k] = m;
+  });
+  return eff;
+}
 
 const DashboardContext = createContext(null);
 
@@ -65,6 +86,10 @@ export function DashboardProvider({ children }) {
   const [productsByClave, setProductsByClave] = useState({});
   const [salesRows, setSalesRows] = useState([]);
   const [salesDesc, setSalesDesc] = useState({});
+  // Mapeo POS guardado en la BD (tabla mapeo_pos, editor en Captura):
+  // { [pos_clave]: [product_clave, unit_cost] }. Se lee al arrancar y
+  // se combina con POS_MAP; la BD gana si hay conflicto.
+  const [posMapDb, setPosMapDb] = useState({});
   const [invResumen, setInvResumen] = useState([]);
   const [invBarra, setInvBarra] = useState([]);
   const [invCocina, setInvCocina] = useState([]);
@@ -80,22 +105,34 @@ export function DashboardProvider({ children }) {
   const [eventos, setEventos] = useState([]);
   const [reservacionesWeek, setReservacionesWeek] = useState(() => toISODate(mondayOf(new Date())));
   const [reservaciones, setReservaciones] = useState([]);
+  // Bitácora de recepción: visitas sin reservación (walk-ins) de la
+  // semana visible de Reservaciones.
+  const [visitas, setVisitas] = useState([]);
   const [horariosReady, setHorariosReady] = useState(false);
   const [loaded, setLoaded] = useState(false);
-  const [ventasMeseroAll, setVentasMeseroAll] = useState([]);
-  const [waiterWeeks, setWaiterWeeks] = useState([]);
-  const [waiterWeek, setWaiterWeek] = useState(FALLBACK_WEEK);
-  const [waiterSortDir, setWaiterSortDir] = useState(-1);
+  // Ventas por vendedor (reporte "productos vendidos por mesero"):
+  // semanas con detalle subido, semana visible y renglones de esa semana.
+  const [vendedorWeeks, setVendedorWeeks] = useState([]); // [{ week, rows, total }]
+  const [vendedorWeek, setVendedorWeek] = useState(null);
+  const [vendedorRows, setVendedorRows] = useState([]);
   const [undoStaff, setUndoStaff] = useState(null);
   const undoTimerRef = useRef(null);
+  // Si el usuario ya eligió semana a mano (desplegable del Topbar),
+  // loadAll conserva su elección; si no, el Panel abre en la última
+  // semana CON VENTAS (la más reciente de ventas_semanales).
+  const userPickedWeekRef = useRef(false);
+
+  // Mapa efectivo POS (estático + BD): se recalcula cuando cambia posMapDb.
+  const effectivePosMap = useMemo(() => effectivePosMapFrom(posMapDb), [posMapDb]);
 
   const stateRef = useRef({});
   stateRef.current = {
     weeks, selectedWeek, period, horariosWeek, products, productsByClave,
-    salesRows, salesDesc, invResumen, invBarra, invCocina, invViewWeekBarra,
+    salesRows, salesDesc, posMapDb, effectivePosMap, invResumen, invBarra, invCocina, invViewWeekBarra,
     invViewWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
     reservaciones, horariosReady, loaded,
-    ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir, undoStaff,
+    vendedorWeeks, vendedorWeek, vendedorRows, undoStaff,
+    visitas,
   };
 
   const setStatus = useCallback((ok, msg) => {
@@ -138,15 +175,46 @@ export function DashboardProvider({ children }) {
     }
   }, []);
 
+  // Lunes ISO de una fecha (para recargar las visitas de la semana a la
+  // que pertenece una fecha); si no hay fecha válida, la semana visible.
+  const mondayOfFecha = (fecha, fallback) => {
+    const p = String(fecha || '').split('-').map(Number);
+    if (p.length < 3 || !p[0]) return fallback;
+    return toISODate(mondayOf(new Date(p[0], p[1] - 1, p[2])));
+  };
+
+  // Bitácora de recepción: visitas sin reservación cuya fecha cae en la
+  // semana visible de Reservaciones, ordenadas por fecha y hora.
+  const loadVisitasData = useCallback(async (weekOverride) => {
+    const s = stateRef.current;
+    const week = weekOverride || s.reservacionesWeek;
+    const days = weekDays(week);
+    const gte = toISODate(days[0]);
+    const lte = toISODate(days[6]);
+    try {
+      setVisitas(
+        (await sb('visitas_recepcion', {
+          select: '*',
+          query: { fecha: ['gte.' + gte, 'lte.' + lte] },
+          order: 'fecha.asc,hora_llegada.asc',
+          limit: 500,
+        })) || [],
+      );
+    } catch (e) {
+      setVisitas([]);
+    }
+  }, []);
+
   const changeReservacionesWeek = useCallback(
     async (iso) => {
       const p = iso.split('-').map(Number);
       const monday = toISODate(mondayOf(new Date(p[0], p[1] - 1, p[2])));
       setReservacionesWeek(monday);
       await loadReservacionesData(monday);
+      await loadVisitasData(monday);
       return monday;
     },
-    [loadReservacionesData],
+    [loadReservacionesData, loadVisitasData],
   );
 
   // Carga las filas de inventario de un área para una semana dada.
@@ -215,7 +283,29 @@ export function DashboardProvider({ children }) {
     await loadInvArea('cocina', invWC);
     await loadHorariosData();
     await loadReservacionesData();
-  }, [loadHorariosData, loadReservacionesData, loadInvArea]);
+    await loadVisitasData();
+  }, [loadHorariosData, loadReservacionesData, loadVisitasData, loadInvArea]);
+
+  // Mapeo POS de la BD (tabla mapeo_pos, editor en Captura): si la tabla
+  // aún no existe (falta correr el SQL del editor), no rompe el
+  // arranque: la app sigue con el mapa estático y el editor avisa al guardar.
+  const loadPosMap = useCallback(async () => {
+    try {
+      const rows =
+        (await sb('mapeo_pos', { select: 'pos_clave,product_clave,unit_cost', limit: 1000 })) || [];
+      const map = {};
+      rows.forEach((r) => {
+        if (r.pos_clave && r.product_clave) {
+          map[String(r.pos_clave)] = [r.product_clave, r.unit_cost == null ? null : num(r.unit_cost)];
+        }
+      });
+      setPosMapDb(map);
+      return map;
+    } catch (e) {
+      setPosMapDb({});
+      return {};
+    }
+  }, []);
 
   const buildWeekList = useCallback((weeksArr, invArr, current) => {
     const all = {};
@@ -227,7 +317,17 @@ export function DashboardProvider({ children }) {
     });
     const list = Object.keys(all).sort().reverse();
     if (!list.length) list.push(FALLBACK_WEEK);
-    return { list, selected: list.indexOf(current) !== -1 ? current : list[0] };
+    // Última semana CON VENTAS (ventas_semanales); si no hay ventas, la
+    // más reciente de la lista combinada. FALLBACK_WEEK solo es el
+    // placeholder inicial antes de cargar.
+    const latestSales = weeksArr.length
+      ? weeksArr.map((w) => w.week_start).sort().reverse()[0]
+      : null;
+    const fallback = latestSales || list[0];
+    if (userPickedWeekRef.current) {
+      return { list, selected: list.indexOf(current) !== -1 ? current : fallback };
+    }
+    return { list, selected: fallback };
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -252,6 +352,7 @@ export function DashboardProvider({ children }) {
         byClave[p.clave] = p;
       });
       setProductsByClave(byClave);
+      await loadPosMap();
       setLoaded(true);
       setLiveError(null);
       setLive(true);
@@ -283,7 +384,7 @@ export function DashboardProvider({ children }) {
       setStatusText('Error al leer Supabase');
       throw e;
     }
-  }, [buildWeekList, loadWeekData]);
+  }, [buildWeekList, loadWeekData, loadPosMap]);
 
   const boot = useCallback(async () => {
     const ok = await loadCfg();
@@ -304,6 +405,8 @@ export function DashboardProvider({ children }) {
 
   const changeWeek = useCallback(
     async (w) => {
+      // Elección manual del usuario: a partir de aquí loadAll la conserva.
+      userPickedWeekRef.current = true;
       setSelectedWeek(w);
       setStatusText('Cargando periodo…');
       await loadWeekData({ week: w });
@@ -333,55 +436,82 @@ export function DashboardProvider({ children }) {
     [loadHorariosData],
   );
 
-  /* ---------------- ventas por mesero ---------------- */
-  const refreshWaiterSales = useCallback(async (weekOverride) => {
-    const s = stateRef.current;
-    if (!s.horariosReady) {
-      try {
-        await loadHorariosData();
-      } catch (e) {}
-    }
-    const all = (await sb('ventas_mesero', { select: '*', order: 'week_start.asc', limit: 1000 })) || [];
-    setVentasMeseroAll(all);
-    const weeksMap = {};
+  /* ---------------- ventas por vendedor (reporte por mesero) ---------------- */
+  // Lee las semanas con detalle subido y los renglones de la semana
+  // visible. La semana visible es independiente de la del Panel.
+  const refreshVendedores = useCallback(async (weekOverride) => {
+    const all =
+      (await sb('ventas_vendedor_detalle', {
+        select: 'week_start,total',
+        order: 'week_start.desc',
+        limit: 5000,
+      })) || [];
+    const byWeek = {};
     all.forEach((r) => {
-      weeksMap[r.week_start] = true;
+      const w = byWeek[r.week_start] || (byWeek[r.week_start] = { week: r.week_start, rows: 0, total: 0 });
+      w.rows += 1;
+      w.total = Math.round((w.total + num(r.total)) * 100) / 100;
     });
-    stateRef.current.weeks.forEach((w) => {
-      weeksMap[w.week_start] = true;
-    });
-    const list = Object.keys(weeksMap).sort().reverse();
-    if (!list.length) list.push(FALLBACK_WEEK);
-    setWaiterWeeks(list);
-    const current = weekOverride || stateRef.current.waiterWeek;
-    if (list.indexOf(current) === -1) setWaiterWeek(list[0]);
-    return all;
-  }, [loadHorariosData]);
+    const list = Object.keys(byWeek)
+      .sort()
+      .reverse()
+      .map((w) => byWeek[w]);
+    setVendedorWeeks(list);
+    const current = weekOverride || stateRef.current.vendedorWeek || (list[0] && list[0].week) || null;
+    if (current) {
+      setVendedorWeek(current);
+      setVendedorRows(
+        (await sb('ventas_vendedor_detalle', {
+          select: '*',
+          query: { week_start: 'eq.' + current },
+          order: 'fecha.asc',
+          limit: 5000,
+        })) || [],
+      );
+    } else {
+      setVendedorWeek(null);
+      setVendedorRows([]);
+    }
+    return list;
+  }, []);
 
-  const submitWaiterSale = useCallback(
-    async ({ staffId, name, week, total }) => {
-      await sb('ventas_mesero', {
-        method: 'POST',
-        body: { week_start: week, staff_id: staffId, waiter: name, total },
-        prefer: 'resolution=merge-duplicates,return=representation',
-        query: { on_conflict: 'week_start,staff_id' },
+  // Sube el reporte "productos vendidos por mesero" (.xls/.xlsx/.csv).
+  // Cada renglón lleva su semana ISO según su FECHA, así que un archivo
+  // puede cubrir varias semanas. Re-subir el mismo archivo no duplica:
+  // upsert por (week_start, folio, numcheque, movimiento).
+  const uploadVendedores = useCallback(
+    async ({ file }) => {
+      const meta = await readSpreadsheetWithMeta(file);
+      const parsed = parseVendedoresReport(meta.rows);
+      if (!parsed.rows.length) throw new Error('El archivo no trae renglones de ventas por mesero.');
+      const byWeek = {};
+      parsed.rows.forEach((r) => {
+        (byWeek[r.week_start] || (byWeek[r.week_start] = [])).push(r);
       });
-      setWaiterWeek(week);
-      await refreshWaiterSales(week);
+      for (const week of Object.keys(byWeek).sort()) {
+        const batch = byWeek[week];
+        for (let i = 0; i < batch.length; i += 40) {
+          await sb('ventas_vendedor_detalle', {
+            method: 'POST',
+            body: batch.slice(i, i + 40),
+            prefer: 'resolution=merge-duplicates,return=representation',
+            query: { on_conflict: 'week_start,folio,numcheque,movimiento' },
+          });
+        }
+      }
+      await refreshVendedores(parsed.weeks[0] && parsed.weeks[0].week);
+      return { weeks: parsed.weeks, total: parsed.rows.length, skipped: parsed.skipped };
     },
-    [refreshWaiterSales],
+    [refreshVendedores],
   );
 
-  // Borra solo la captura de ese mesero en esa semana (no la semana entera).
-  const deleteWaiterSale = useCallback(
-    async ({ week, staffId }) => {
-      await sb('ventas_mesero', {
-        method: 'DELETE',
-        query: { week_start: 'eq.' + week, staff_id: 'eq.' + staffId },
-      });
-      await refreshWaiterSales(week);
+  // Borra todos los renglones de detalle de una semana (con PIN en la UI).
+  const deleteVendedorWeek = useCallback(
+    async (week) => {
+      await sb('ventas_vendedor_detalle', { method: 'DELETE', query: { week_start: 'eq.' + week } });
+      await refreshVendedores();
     },
-    [refreshWaiterSales],
+    [refreshVendedores],
   );
 
   /* ---------------- subidas ---------------- */
@@ -437,7 +567,9 @@ export function DashboardProvider({ children }) {
           venta_total_precio_catalogo: num(pick(r, idx, ['venta_total_precio_catalogo'])),
           tasa_iva: num(pick(r, idx, ['tasa_iva'])),
         });
-        const map = POS_MAP[clave];
+        // Mapa efectivo (estático + BD): las claves mapeadas desde el
+        // editor en Captura ya aplican a las subidas nuevas.
+        const map = (stateRef.current.effectivePosMap || POS_MAP)[clave];
         const qty = num(pick(r, idx, ['cantidad']));
         const price = num(pick(r, idx, ['precio']));
         const total = num(pick(r, idx, ['venta_total']));
@@ -474,6 +606,140 @@ export function DashboardProvider({ children }) {
     },
     [loadAll],
   );
+
+  /* ---------------- mapeo POS (editor en Captura) ---------------- */
+  // Guarda (o actualiza) el mapeo de una clave POS en la BD (mapeo_pos):
+  // a partir de aquí las subidas nuevas del reporte POS ya usan este
+  // producto y costo. Si la clave ya estaba en el mapa estático, la BD
+  // gana. No toca el costo del producto base: el costo del mapeo es
+  // independiente (un mismo producto base puede venderse a distinto
+  // costo por presentación, ej. Pacífico Suave).
+  const savePosMapping = useCallback(
+    async (posClave, productClave, unitCost) => {
+      const body = {
+        pos_clave: String(posClave),
+        product_clave: productClave,
+        unit_cost: unitCost == null || unitCost === '' ? null : num(unitCost),
+        updated_at: new Date().toISOString(),
+      };
+      await sb('mapeo_pos', {
+        method: 'POST',
+        body,
+        prefer: 'resolution=merge-duplicates,return=representation',
+        query: { on_conflict: 'pos_clave' },
+      });
+      setPosMapDb((prev) => ({ ...prev, [String(posClave)]: [productClave, body.unit_cost] }));
+      await loadAll();
+      return body;
+    },
+    [loadAll],
+  );
+
+  // Crea un producto base nuevo en products. La clave es la siguiente
+  // B + número libre (las claves son B001..B193 y contiguas); se lee
+  // la lista fresca antes de generarla para no chocar. El costo puede
+  // quedar null (se puede poner después); la app ya muestra "—".
+  const createBaseProduct = useCallback(
+    async ({ nombre, grupo, precio_pos, costo_unitario }) => {
+      const name = String(nombre || '').trim();
+      if (!name) throw new Error('El producto necesita un nombre.');
+      if (!grupo) throw new Error('Elige un grupo para el producto.');
+      const existing = (await sb('products', { select: 'clave', limit: 500 })) || [];
+      let max = 0;
+      existing.forEach((p) => {
+        const m = /^B(\d+)$/.exec(String(p.clave || ''));
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      });
+      const clave = 'B' + String(max + 1).padStart(3, '0');
+      const body = {
+        clave,
+        nombre: name,
+        grupo,
+        precio_pos: precio_pos == null || precio_pos === '' ? null : num(precio_pos),
+        costo_unitario: costo_unitario == null || costo_unitario === '' ? null : num(costo_unitario),
+      };
+      const inserted = await sb('products', { method: 'POST', body, prefer: 'return=representation' });
+      await loadAll();
+      return (Array.isArray(inserted) ? inserted[0] : inserted) || body;
+    },
+    [loadAll],
+  );
+
+  // Corrige las ventas YA subidas de una clave POS: pone product_clave
+  // y unit_cost (del mapa efectivo) a las filas que hoy tienen
+  // product_clave NULL. Devuelve cuántas filas se corrigieron.
+  const applyMappingToHistory = useCallback(
+    async (posClave) => {
+      const map = (stateRef.current.effectivePosMap || {})[String(posClave)];
+      if (!map || !map[0]) throw new Error('Esa clave POS no tiene mapeo guardado.');
+      const updated =
+        (await sb('weekly_sales', {
+          method: 'PATCH',
+          query: { pos_clave: 'eq.' + String(posClave), product_clave: 'is.null' },
+          body: { product_clave: map[0], unit_cost: map[1] == null ? null : map[1] },
+          prefer: 'return=representation',
+        })) || [];
+      await loadAll();
+      return { count: Array.isArray(updated) ? updated.length : 0 };
+    },
+    [loadAll],
+  );
+
+  // Productos POS sin mapear (filas de weekly_sales con product_clave
+  // NULL), agrupados por clave POS: venta total, unidades y semanas
+  // donde aparece, con su descripción del reporte importado.
+  const loadUnmappedPos = useCallback(async () => {
+    try {
+      const [rows, imp] = await Promise.all([
+        sb('weekly_sales', {
+          select: 'week_start,pos_clave,total,qty',
+          query: { product_clave: 'is.null' },
+          limit: 5000,
+        }),
+        sb('ventas_pos_import', { select: 'clave,descripcion', limit: 5000 }),
+      ]);
+      const desc = {};
+      (imp || []).forEach((r) => {
+        desc[String(r.clave)] = r.descripcion;
+      });
+      const agg = {};
+      (rows || []).forEach((r) => {
+        const k = String(r.pos_clave);
+        const a = agg[k] || (agg[k] = { pos_clave: k, descripcion: desc[k] || null, total: 0, qty: 0, weeks: {} });
+        a.total += num(r.total);
+        a.qty += num(r.qty);
+        a.weeks[r.week_start] = true;
+      });
+      return Object.values(agg)
+        .map((a) => ({
+          ...a,
+          weeks: Object.keys(a.weeks).sort(),
+          avgPrice: a.qty ? Math.round((a.total / a.qty) * 100) / 100 : null,
+        }))
+        .sort((a, b) => b.total - a.total);
+    } catch (e) {
+      return [];
+    }
+  }, []);
+
+  // Busca en el catálogo POS importado (ventas_pos_import) por
+  // descripción, para revisar o cambiar un mapeo ya existente.
+  const searchPosCatalog = useCallback(async (q) => {
+    const query = String(q || '').trim();
+    if (query.length < 2) return [];
+    try {
+      const rows =
+        (await sb('ventas_pos_import', {
+          select: 'clave,descripcion',
+          query: { descripcion: 'ilike.*' + query + '*' },
+          order: 'descripcion.asc',
+          limit: 20,
+        })) || [];
+      return rows.map((r) => ({ pos_clave: String(r.clave), descripcion: r.descripcion }));
+    } catch (e) {
+      return [];
+    }
+  }, []);
 
   const uploadInventory = useCallback(
     async ({ file, area, week }) => {
@@ -728,6 +994,17 @@ export function DashboardProvider({ children }) {
     [loadHorariosData, loadReservacionesData],
   );
 
+  // Edita una reservación (PATCH por id): cambia cualquier campo, incluido
+  // el estado. La cancelación no borra la ficha, solo cambia su estado.
+  const updateEvent = useCallback(
+    async (id, body) => {
+      await sb('eventos', { method: 'PATCH', query: { id: 'eq.' + id }, body });
+      await loadReservacionesData(body.week_start || stateRef.current.reservacionesWeek);
+      await loadHorariosData();
+    },
+    [loadHorariosData, loadReservacionesData],
+  );
+
   const deleteEvent = useCallback(
     async (id, week) => {
       await sb('eventos', { method: 'DELETE', query: { id: 'eq.' + id } });
@@ -735,6 +1012,31 @@ export function DashboardProvider({ children }) {
       await loadHorariosData();
     },
     [loadHorariosData, loadReservacionesData],
+  );
+
+  /* ---------------- bitácora de recepción (walk-ins) ---------------- */
+  const submitVisita = useCallback(
+    async (body) => {
+      await sb('visitas_recepcion', { method: 'POST', body, prefer: 'return=representation' });
+      await loadVisitasData(mondayOfFecha(body.fecha, stateRef.current.reservacionesWeek));
+    },
+    [loadVisitasData],
+  );
+
+  const updateVisita = useCallback(
+    async (id, body) => {
+      await sb('visitas_recepcion', { method: 'PATCH', query: { id: 'eq.' + id }, body });
+      await loadVisitasData(mondayOfFecha(body.fecha, stateRef.current.reservacionesWeek));
+    },
+    [loadVisitasData],
+  );
+
+  const deleteVisita = useCallback(
+    async (id, week) => {
+      await sb('visitas_recepcion', { method: 'DELETE', query: { id: 'eq.' + id } });
+      await loadVisitasData(week);
+    },
+    [loadVisitasData],
   );
 
   const exportScheduleXLSX = useCallback(async () => {
@@ -788,17 +1090,56 @@ export function DashboardProvider({ children }) {
       ['Semana ' + weekNum(s.reservacionesWeek) + ' · ' + reservationsRangeTitle(s.reservacionesWeek)],
       ['Cántaros, Cazos y Cantares · Calle Sol #840 Oriente, Ciudad Juárez'],
       [],
-      ['Día', 'Hora', 'Reservación', 'Tipo', 'Personas', 'Anticipo', 'Notas'],
+      ['Día', 'Hora', 'Reservación', 'Teléfono', 'Tipo', 'Personas', 'Mesa', 'Estado', 'Alergias', 'Canal', 'Anticipo', 'Notas'],
     ];
     s.reservaciones.forEach((e) => {
       const d = days.find((x) => toISODate(x) === e.dia);
       const label = d ? DIAS[days.indexOf(d)] + ' ' + d.getDate() + ' ' + MESES[d.getMonth()] : e.dia;
-      aoa.push([label, e.hora || '', e.titulo, e.tipo_evento || '', e.personas || '', e.anticipo != null ? num(e.anticipo) : '', e.nota || '']);
+      aoa.push([
+        label,
+        e.hora || '',
+        e.titulo,
+        e.telefono || '',
+        e.tipo_evento || '',
+        e.personas || '',
+        e.mesa || '',
+        ESTADO_RESERVA[e.estado] || 'Pendiente',
+        e.alergias || '',
+        e.canal || '',
+        e.anticipo != null ? num(e.anticipo) : '',
+        e.nota || '',
+      ]);
     });
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 34 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 36 }];
+    ws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 34 }, { wch: 16 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 12 }, { wch: 22 }, { wch: 12 }, { wch: 12 }, { wch: 36 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Reservaciones');
+    // Hoja 2: bitácora de recepción (visitas sin reservación) de la misma semana.
+    const boa = [
+      ['Bitácora de recepción · Semana ' + weekNum(s.reservacionesWeek) + ' · ' + reservationsRangeTitle(s.reservacionesWeek)],
+      ['Cántaros, Cazos y Cantares · Calle Sol #840 Oriente, Ciudad Juárez'],
+      [],
+      ['Fecha', 'Hora llegada', 'Nombre', 'Mesa', 'Comensales', 'Primera visita', 'Cumpleaños', 'Teléfono', 'Alergias', 'Estado'],
+    ];
+    (s.visitas || []).forEach((v) => {
+      const d = days.find((x) => toISODate(x) === v.fecha);
+      const label = d ? DIAS[days.indexOf(d)] + ' ' + d.getDate() + ' ' + MESES[d.getMonth()] : v.fecha;
+      boa.push([
+        label,
+        fmtHour12(v.hora_llegada),
+        v.nombre || '',
+        v.mesa || '',
+        v.comensales || '',
+        v.primera_visita ? 'Sí' : 'No',
+        v.cumpleanos || '',
+        v.telefono || '',
+        v.alergias || '',
+        ESTADO_VISITA[v.estado] || 'Sentado',
+      ]);
+    });
+    const bws = XLSX.utils.aoa_to_sheet(boa);
+    bws['!cols'] = [{ wch: 16 }, { wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }, { wch: 16 }, { wch: 22 }, { wch: 12 }];
+    XLSX.utils.book_append_sheet(wb, bws, 'Bitácora');
     const fname = 'reservaciones-semana' + weekNum(s.reservacionesWeek) + '-' + s.reservacionesWeek + '.xlsx';
     XLSX.writeFile(wb, fname);
     return fname;
@@ -809,22 +1150,28 @@ export function DashboardProvider({ children }) {
       live, liveError, configNeeded, statusText,
       weeks, selectedWeek, period, horariosWeek,
       products, productsByClave, salesRows, salesDesc,
+      posMapDb, effectivePosMap,
       invResumen, invBarra, invCocina, invViewWeekBarra, invViewWeekCocina,
       docs, staff, horarios, eventos, horariosReady, loaded,
-      reservacionesWeek, reservaciones,
-      ventasMeseroAll, waiterWeeks, waiterWeek, waiterSortDir,
+      reservacionesWeek, reservaciones, visitas,
+      vendedorWeeks, vendedorWeek, vendedorRows,
       undoStaff,
       setLive, setStatusText, setSelectedWeek, setPeriod, setHorariosWeek,
-      setWaiterWeek, setWaiterSortDir,
+      setVendedorWeek,
       boot, loadAll, loadWeekData, loadHorariosData, loadReservacionesData,
+      loadVisitasData, loadPosMap,
       changeWeek, changePeriod, changeHorariosWeek, changeReservacionesWeek,
       changeInvWeek, invWeeksFor,
-      refreshWaiterSales, submitWaiterSale, deleteWaiterSale,
+      refreshVendedores, uploadVendedores, deleteVendedorWeek,
       uploadPOS, uploadInventory,
+      savePosMapping, createBaseProduct, applyMappingToHistory,
+      loadUnmappedPos, searchPosCatalog,
       refreshUploadedWeeks, deleteWeek,
       reloadDocs, uploadDoc, deleteDoc,
       saveShift, saveStaffEdit, deleteStaff, undoStaffChange, submitStaff,
-      submitEvent, deleteEvent, exportScheduleXLSX, exportReservationsXLSX,
+      submitEvent, updateEvent, deleteEvent,
+      submitVisita, updateVisita, deleteVisita,
+      exportScheduleXLSX, exportReservationsXLSX,
       invSummaryFor: (area) =>
         invSummary(
           stateRef.current.invResumen,
@@ -836,16 +1183,22 @@ export function DashboardProvider({ children }) {
     [
       live, liveError, configNeeded, statusText, weeks, selectedWeek, period,
       horariosWeek, products, productsByClave, salesRows, salesDesc, invResumen,
+      posMapDb, effectivePosMap,
       invBarra, invCocina, invViewWeekBarra, invViewWeekCocina, docs, staff, horarios,
       eventos, horariosReady, loaded, reservacionesWeek, reservaciones,
-      ventasMeseroAll, waiterWeeks, waiterWeek,
-      waiterSortDir, undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
-      loadReservacionesData, changeWeek, changePeriod, changeHorariosWeek,
+      visitas,
+      vendedorWeeks, vendedorWeek, vendedorRows,
+      undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
+      loadReservacionesData, loadVisitasData, loadPosMap,
+      changeWeek, changePeriod, changeHorariosWeek,
       changeReservacionesWeek, changeInvWeek, invWeeksFor,
-      refreshWaiterSales, submitWaiterSale,
-      deleteWaiterSale, uploadPOS, uploadInventory, refreshUploadedWeeks,
+      refreshVendedores, uploadVendedores,
+      deleteVendedorWeek, uploadPOS, uploadInventory, refreshUploadedWeeks,
+      savePosMapping, createBaseProduct, applyMappingToHistory,
+      loadUnmappedPos, searchPosCatalog,
       deleteWeek, reloadDocs, uploadDoc, deleteDoc, saveShift, saveStaffEdit,
-      deleteStaff, undoStaffChange, submitStaff, submitEvent, deleteEvent,
+      deleteStaff, undoStaffChange, submitStaff, submitEvent, updateEvent,
+      deleteEvent, submitVisita, updateVisita, deleteVisita,
       exportScheduleXLSX, exportReservationsXLSX,
     ],
   );

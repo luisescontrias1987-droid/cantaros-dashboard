@@ -9,14 +9,17 @@ import {
   ChefHat,
   FileText,
   TrendingUp,
+  Trophy,
 } from 'lucide-react';
 import { ThemeList } from './ThemeSelector.jsx';
+import { ALLOWED_VIEWS } from '../lib/users.js';
 
 const GROUPS = [
   {
     label: 'Operación',
     items: [
       { id: 'panel', label: 'Panel', icon: LayoutDashboard },
+      { id: 'vendedores', label: 'Vendedores', icon: Trophy },
       { id: 'captura', label: 'Captura', icon: ClipboardList },
       { id: 'horarios', label: 'Horarios', icon: CalendarDays },
     ],
@@ -37,7 +40,13 @@ const GROUPS = [
   },
 ];
 
-export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange, progress }) {
+export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange, progress, user }) {
+  // Menú filtrado por rol: Hostess solo ve Reservaciones.
+  const allowed = user ? ALLOWED_VIEWS[user.role] : GROUPS.flatMap((g) => g.items.map((it) => it.id));
+  const visibleGroups = GROUPS.map((g) => ({ ...g, items: g.items.filter((it) => allowed.includes(it.id)) })).filter(
+    (g) => g.items.length,
+  );
+  const isHostess = user && user.role === 'hostess';
   return (
     // En el tema 'claro' el sidebar es azul marino (Code XR V2): la clase
     // .dark aquí crea una isla oscura para que los dark: del contenido
@@ -57,7 +66,7 @@ export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange
       </div>
 
       <nav className="flex-1 space-y-5">
-        {GROUPS.map((g) => (
+        {visibleGroups.map((g) => (
           <div key={g.label}>
             <p className="px-3 pb-2 text-[11px] font-bold tracking-widest text-slate-400 dark:text-slate-500 uppercase">
               {g.label}
@@ -100,7 +109,7 @@ export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange
         ))}
       </nav>
 
-      {progress && (
+      {progress && !isHostess && (
         <div className="mt-4 rounded-2xl bg-slate-900 text-white dark:bg-white dark:text-slate-900 p-4">
           <div className="flex items-center gap-2">
             <TrendingUp size={16} className="text-cyan-400 dark:text-cyan-600" />

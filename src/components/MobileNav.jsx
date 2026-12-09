@@ -10,6 +10,7 @@ import {
   MoreHorizontal,
   ChefHat,
   FileText,
+  Trophy,
   X,
 } from 'lucide-react';
 
@@ -21,19 +22,24 @@ const MAIN = [
 ];
 
 const MORE = [
+  { id: 'vendedores', label: 'Vendedores', icon: Trophy },
   { id: 'cocina', label: 'Inventario cocina', icon: ChefHat },
   { id: 'documentos', label: 'Documentos', icon: FileText },
   { id: 'reservaciones', label: 'Reservaciones', icon: CalendarCheck },
 ];
 
-export default function MobileNav({ view, onNavigate }) {
+export default function MobileNav({ view, onNavigate, user }) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const inMore = MORE.some((m) => m.id === view);
+  // Hostess solo ve Reservaciones (sin hoja "Más").
+  const isHostess = user && user.role === 'hostess';
+  const main = isHostess ? [{ id: 'reservaciones', label: 'Reservaciones', icon: CalendarCheck }] : MAIN;
+  const more = isHostess ? [] : MORE;
+  const inMore = more.some((m) => m.id === view);
   return (
     <>
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 safe-bottom">
         <div className="mx-3 mb-3 glass-strong rounded-3xl flex items-stretch justify-around px-1 py-1.5 shadow-2xl">
-          {MAIN.map((it) => {
+          {main.map((it) => {
             const Icon = it.icon;
             const active = view === it.id;
             return (
@@ -52,18 +58,20 @@ export default function MobileNav({ view, onNavigate }) {
               </button>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setMoreOpen(true)}
-            aria-label="Más opciones"
-            className={
-              'flex flex-col items-center gap-0.5 rounded-2xl px-3 py-2 text-[11px] font-bold min-h-[52px] min-w-[56px] justify-center transition ' +
-              (inMore ? 'text-cyan-600 dark:text-cyan-300 bg-cyan-500/10' : 'text-slate-500 dark:text-slate-400')
-            }
-          >
-            <MoreHorizontal size={21} />
-            Más
-          </button>
+          {more.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMoreOpen(true)}
+              aria-label="Más opciones"
+              className={
+                'flex flex-col items-center gap-0.5 rounded-2xl px-3 py-2 text-[11px] font-bold min-h-[52px] min-w-[56px] justify-center transition ' +
+                (inMore ? 'text-cyan-600 dark:text-cyan-300 bg-cyan-500/10' : 'text-slate-500 dark:text-slate-400')
+              }
+            >
+              <MoreHorizontal size={21} />
+              Más
+            </button>
+          )}
         </div>
       </nav>
 
@@ -90,7 +98,7 @@ export default function MobileNav({ view, onNavigate }) {
                 </button>
               </div>
               <ul className="mt-3 space-y-1">
-                {MORE.map((it) => {
+                {more.map((it) => {
                   const Icon = it.icon;
                   return (
                     <li key={it.id}>

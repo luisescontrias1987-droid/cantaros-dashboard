@@ -7,6 +7,21 @@ export const MESES_LARGOS = [
 export const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 export const AREAS = ['COCINA', 'BARRA', 'AYUDANTE', 'MESEROS', 'HOSTESS', 'CAJA'];
 
+// Estados de una reservación (columna eventos.estado) y de una visita
+// de recepción (columna visitas_recepcion.estado), con su etiqueta.
+export const ESTADO_RESERVA = {
+  pendiente: 'Pendiente',
+  confirmada: 'Confirmada',
+  llego: 'Llegó',
+  no_llego: 'No llegó',
+  cancelada: 'Cancelada',
+};
+export const ESTADO_VISITA = {
+  espera: 'En espera',
+  sentado: 'Sentado',
+  retiro: 'Se retiró',
+};
+
 export function fmtMoney(n) {
   if (n == null || n === '' || isNaN(Number(n))) return '—';
   return '$' + Number(n).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

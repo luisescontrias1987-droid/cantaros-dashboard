@@ -1,5 +1,7 @@
-// Panel ejecutivo: KPIs, comparación, tendencia, venta por grupo,
-// productos estrella, top por grupo, productos vendidos y alertas.
+// Panel ejecutivo: métricas, gráficas (tendencia, venta por grupo y
+// evolución histórica), productos estrella, top por grupo y productos
+// vendidos. La subida POS vive en Captura y las alertas de inventario
+// viven en su propia sección (Inventario).
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -8,17 +10,16 @@ import {
 } from 'recharts';
 import {
   Banknote, Receipt, TrendingUp, Package, Tag, CheckCircle2,
-  AlertTriangle, Star, ArrowUpDown, Search,
+  Star, ArrowUpDown, Search,
 } from 'lucide-react';
 import { useDashboard } from '../store/DashboardContext.jsx';
-import { fmtMoney, fmtNum, fmtPct, num } from '../lib/utils.js';
+import { fmtMoney, fmtNum, fmtPct } from '../lib/utils.js';
 import {
   periodAgg, periodLabel, periodLabelShort, periodSeries,
   prevPeriodAgg, prevPeriodLabel,
 } from '../lib/period.js';
 import { groupNetAgg, groupTopAgg, productAgg, sortRows } from '../lib/aggregates.js';
 import KpiCard from './KpiCard.jsx';
-import PosUpload from './PosUpload.jsx';
 import { EmptyState, SectionTitle } from './ui.jsx';
 
 const DONUT_COLORS = ['#0891b2', '#2563eb', '#38bdf8', '#0ea5e9', '#22d3ee', '#14b8a6', '#6366f1', '#f59e0b', '#ef4444'];
@@ -34,7 +35,7 @@ function deltaPct(cur, prev) {
   return cur / prev - 1;
 }
 
-export default function Panel({ query, onNavigate }) {
+export default function Panel({ query }) {
   const d = useDashboard();
   const [prodSort, setProdSort] = useState({ key: 'neta', dir: -1 });
   const [groupSort, setGroupSort] = useState({ key: 'neta', dir: -1 });
@@ -47,8 +48,6 @@ export default function Panel({ query, onNavigate }) {
   const rows = useMemo(() => productAgg(d.salesRows, d.productsByClave, d.salesDesc), [d.salesRows, d.productsByClave, d.salesDesc]);
   const groups = useMemo(() => groupNetAgg(d.salesRows, d.productsByClave), [d.salesRows, d.productsByClave]);
   const groupTop = useMemo(() => groupTopAgg(d.salesRows, d.productsByClave), [d.salesRows, d.productsByClave]);
-  const barSum = useMemo(() => d.invSummaryFor('barra'), [d.invResumen, d.invViewWeekBarra, d.invBarra]);
-  const cocSum = useMemo(() => d.invSummaryFor('cocina'), [d.invResumen, d.invViewWeekCocina, d.invCocina]);
 
   const filtered = useMemo(() => {
     let r = rows;
@@ -60,24 +59,6 @@ export default function Panel({ query, onNavigate }) {
   const withCost = rows.filter((r) => r.costo != null).length;
   const priceAvg = agg && agg.unidades ? agg.venta_neta / agg.unidades : null;
   const stars = useMemo(() => rows.slice().sort((a, b) => b.neta - a.neta).slice(0, 5), [rows]);
-  const alerts = useMemo(() => {
-    const out = [];
-    const loss = d.invBarra
-      .filter((r) => num(r.perdido_pesos) > 0)
-      .sort((a, b) => num(b.perdido_pesos) - num(a.perdido_pesos))
-      .slice(0, 3);
-    loss.forEach((r) => {
-      out.push({ kind: 'perdido', text: r.producto + ' · faltante ' + fmtMoney(r.perdido_pesos) + ' (' + fmtNum(r.perdido) + ' uds)' });
-    });
-    const sob = d.invBarra
-      .filter((r) => num(r.sobrante_pesos) > 0)
-      .sort((a, b) => num(b.sobrante_pesos) - num(a.sobrante_pesos))
-      .slice(0, 2);
-    sob.forEach((r) => {
-      out.push({ kind: 'sobrante', text: r.producto + ' · sobrante ' + fmtMoney(r.sobrante_pesos) + ' (' + fmtNum(r.sobrante) + ' uds) — posible error de captura' });
-    });
-    return out;
-  }, [d.invBarra]);
 
   const donutData = groups.map(([name, value]) => ({ name, value }));
   const toggleSort = (setter, cur, key) =>
@@ -110,13 +91,11 @@ export default function Panel({ query, onNavigate }) {
           <KpiCard index={5} icon={CheckCircle2} label="Productos con costo" value={withCost + ' / ' + rows.length} sub={rows.length - withCost > 0 ? (rows.length - withCost) + ' sin costo' : 'todos con costo'} />
         </div>
       ) : (
-        <EmptyState title="Sin ventas en este periodo" subtitle="Sube el reporte POS de Soft Restaurant en la tarjeta de abajo para ver las cifras." />
+        <EmptyState title="Sin ventas en este periodo" subtitle="Sube el reporte POS de Soft Restaurant desde Captura para ver las cifras." />
       )}
 
-      <PosUpload />
-
       <div className="grid gap-4 lg:grid-cols-5 [&>*]:min-w-0">
-        <motion.div className="glass-card rounded-3xl p-4 sm:p-5 lg:col-span-3" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.1 }}>
+        <motion.div className="glass-card rounded-3xl p-4 sm:p-5 lg:col-span-3" initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.05 }}>
           <SectionTitle title="Tendencia de ventas" subtitle="Venta neta y margen por periodo real cargado" />
           {series.length ? (
             <div className="mt-3 h-[220px] w-full">
@@ -136,7 +115,7 @@ export default function Panel({ query, onNavigate }) {
           )}
         </motion.div>
 
-        <motion.div className="glass-card rounded-3xl p-4 sm:p-5 lg:col-span-2" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.16 }}>
+        <motion.div className="glass-card rounded-3xl p-4 sm:p-5 lg:col-span-2" initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.12 }}>
           <SectionTitle title="Venta por grupo" subtitle="Venta neta del periodo" />
           {donutData.length ? (
             <div className="mt-1 h-[220px] w-full">
@@ -158,11 +137,55 @@ export default function Panel({ query, onNavigate }) {
         </motion.div>
       </div>
 
-      <motion.div initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.2 }}>
+      <motion.div className="glass-card rounded-3xl p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.18 }}>
+        <SectionTitle title="Evolución histórica" subtitle="Venta neta y margen por periodo real cargado" />
+        {series.length ? (
+          <>
+            <div className="mt-3 h-[220px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={series} margin={{ top: 8, right: 4, left: -8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} />
+                  <YAxis tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} tickFormatter={(v) => '$' + (v >= 1000 ? Math.round(v / 1000) + 'k' : v)} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmtMoney(v)} />
+                  <Bar dataKey="venta_neta" name="Venta neta" fill="#0891b2" radius={[8, 8, 0, 0]} />
+                  <Bar dataKey="margen" name="Margen" fill="#38bdf8" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="mt-3 overflow-x-auto thin-scroll">
+              <table className="w-full text-sm min-w-[420px]">
+                <thead>
+                  <tr className="text-left text-xs uppercase tracking-wide text-slate-400">
+                    <th className="pb-2 pr-3 font-bold">Periodo</th>
+                    <th className="pb-2 pr-3 font-bold">Venta neta</th>
+                    <th className="pb-2 pr-3 font-bold">Margen</th>
+                    <th className="pb-2 font-bold">Margen %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {series.map((s) => (
+                    <tr key={s.label} className="border-t border-slate-200/60 dark:border-white/10">
+                      <td className="py-2 pr-3 font-semibold text-slate-800 dark:text-slate-100">{s.label}</td>
+                      <td className="py-2 pr-3 text-slate-800 dark:text-slate-100">{fmtMoney(s.venta_neta)}</td>
+                      <td className="py-2 pr-3 text-slate-800 dark:text-slate-100">{fmtMoney(s.margen)}</td>
+                      <td className="py-2 text-slate-800 dark:text-slate-100">{fmtPct(s.margen_pct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : (
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Sin periodos cargados.</p>
+        )}
+      </motion.div>
+
+      <motion.div initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.05 }}>
         <SectionTitle title="Productos estrella" subtitle="Los 5 de mayor venta neta del periodo" />
         <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5 [&>*]:min-w-0">
           {stars.map((s, i) => (
-            <motion.div key={s.nombre} className="glass-card rounded-3xl p-4" whileHover={{ y: -5 }} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.22 + i * 0.05 }}>
+            <motion.div key={s.nombre} className="glass-card rounded-3xl p-4" whileHover={{ y: -5 }} initial={{ opacity: 0, y: 10 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ delay: i * 0.05 }}>
               <div className="flex items-center gap-1.5 text-amber-500">
                 <Star size={15} fill="currentColor" />
                 <span className="text-xs font-bold">#{i + 1}</span>
@@ -176,9 +199,8 @@ export default function Panel({ query, onNavigate }) {
         </div>
       </motion.div>
 
-      <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
-        <div className="glass-card rounded-3xl p-4 sm:p-5">
-          <SectionTitle title="Top por grupo" subtitle="Venta neta, unidades y margen por grupo" />
+      <motion.div className="glass-card rounded-3xl p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.05 }}>
+        <SectionTitle title="Top por grupo" subtitle="Venta neta, unidades y margen por grupo" />
           <div className="mt-3 overflow-x-auto thin-scroll">
             <table className="w-full text-sm min-w-[420px]">
               <thead>
@@ -216,36 +238,9 @@ export default function Panel({ query, onNavigate }) {
               </tbody>
             </table>
           </div>
-        </div>
+      </motion.div>
 
-        <div className="glass-card rounded-3xl p-4 sm:p-5">
-          <SectionTitle title="Alertas de inventario" subtitle="Faltantes y sobrantes de la semana de barra" />
-          <ul className="mt-3 space-y-2">
-            {alerts.map((a, i) => (
-              <li key={i} className="flex items-start gap-2 text-sm">
-                <AlertTriangle size={16} className={'mt-0.5 shrink-0 ' + (a.kind === 'perdido' ? 'text-red-500' : 'text-amber-500')} />
-                <span className="text-slate-700 dark:text-slate-200">{a.text}</span>
-              </li>
-            ))}
-            {!alerts.length && <li className="text-sm text-slate-500 dark:text-slate-400">Sin faltantes ni sobrantes en la semana.</li>}
-          </ul>
-          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
-            Valor total barra: <b className="text-slate-800 dark:text-slate-100">{fmtMoney(barSum.valor_total)}</b> · Perdido:{' '}
-            <b className="text-red-600 dark:text-red-400">{fmtMoney(barSum.perdido_pesos)}</b> · Sobrante:{' '}
-            <b className="text-amber-600 dark:text-amber-400">{fmtMoney(barSum.sobrante_pesos)}</b>
-          </p>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Cocina: valor <b className="text-slate-800 dark:text-slate-100">{fmtMoney(cocSum.valor_total)}</b> · Perdido{' '}
-            <b className="text-red-600 dark:text-red-400">{fmtMoney(cocSum.perdido_pesos)}</b> · Sobrante{' '}
-            <b className="text-amber-600 dark:text-amber-400">{fmtMoney(cocSum.sobrante_pesos)}</b>
-          </p>
-          <button type="button" className="btn-secondary mt-3" onClick={() => onNavigate('inventario')}>
-            Ver inventario de barra
-          </button>
-        </div>
-      </div>
-
-      <div className="glass-card rounded-3xl p-4 sm:p-5">
+      <motion.div className="glass-card rounded-3xl p-4 sm:p-5" initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.4, delay: 0.05 }}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SectionTitle title="Productos vendidos" subtitle="Lista completa del periodo, ordenable y con buscador" />
           <div className="relative">
@@ -309,51 +304,7 @@ export default function Panel({ query, onNavigate }) {
           ))}
           {!filtered.length && <p className="text-sm text-slate-500 dark:text-slate-400">Sin productos en este periodo.</p>}
         </div>
-      </div>
-
-      <div className="glass-card rounded-3xl p-4 sm:p-5">
-        <SectionTitle title="Evolución histórica" subtitle="Venta neta y margen por periodo real cargado" />
-        {series.length ? (
-          <>
-            <div className="mt-3 h-[220px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={series} margin={{ top: 8, right: 4, left: -8, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} />
-                  <YAxis tick={{ fontSize: 12, fill: '#64748b' }} tickLine={false} axisLine={false} tickFormatter={(v) => '$' + (v >= 1000 ? Math.round(v / 1000) + 'k' : v)} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(v) => fmtMoney(v)} />
-                  <Bar dataKey="venta_neta" name="Venta neta" fill="#0891b2" radius={[8, 8, 0, 0]} />
-                  <Bar dataKey="margen" name="Margen" fill="#38bdf8" radius={[8, 8, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-            <div className="mt-3 overflow-x-auto thin-scroll">
-              <table className="w-full text-sm min-w-[420px]">
-                <thead>
-                  <tr className="text-left text-xs uppercase tracking-wide text-slate-400">
-                    <th className="pb-2 pr-3 font-bold">Periodo</th>
-                    <th className="pb-2 pr-3 font-bold">Venta neta</th>
-                    <th className="pb-2 pr-3 font-bold">Margen</th>
-                    <th className="pb-2 font-bold">Margen %</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {series.map((s) => (
-                    <tr key={s.label} className="border-t border-slate-200/60 dark:border-white/10">
-                      <td className="py-2 pr-3 font-semibold text-slate-800 dark:text-slate-100">{s.label}</td>
-                      <td className="py-2 pr-3 text-slate-800 dark:text-slate-100">{fmtMoney(s.venta_neta)}</td>
-                      <td className="py-2 pr-3 text-slate-800 dark:text-slate-100">{fmtMoney(s.margen)}</td>
-                      <td className="py-2 text-slate-800 dark:text-slate-100">{fmtPct(s.margen_pct)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : (
-          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Sin periodos cargados.</p>
-        )}
-      </div>
+      </motion.div>
     </div>
   );
 }

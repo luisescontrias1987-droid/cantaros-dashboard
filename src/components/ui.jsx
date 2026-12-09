@@ -1,12 +1,13 @@
 // Piezas de UI compartidas: modales (confirmación y PIN), chips, títulos.
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mondayOf, toISODate, weekLabel } from '../lib/utils.js';
 
 // Selector de semana independiente: anterior/siguiente (±7 días), etiqueta
 // con número de semana ("Semana 48 · 23–29 nov 2026") y salto a cualquier
-// semana con un input de fecha que ajusta al lunes. Sin límites.
+// semana con un desplegable de número de semana (2 futuras + actual +
+// 11 anteriores; las flechas llegan a cualquier otra). Sin límites.
 export function WeekStepper({ week, onChange, label }) {
   const shift = (days) => {
     const p = String(week).split('-').map(Number);
@@ -14,6 +15,19 @@ export function WeekStepper({ week, onChange, label }) {
     d.setDate(d.getDate() + days);
     onChange(toISODate(mondayOf(d)));
   };
+  const options = useMemo(() => {
+    const set = {};
+    const base = mondayOf(new Date());
+    for (let i = -2; i <= 11; i++) {
+      const dd = new Date(base);
+      dd.setDate(base.getDate() - i * 7);
+      set[toISODate(dd)] = true;
+    }
+    // La semana visible siempre está entre las opciones, aunque se haya
+    // llegado a ella con las flechas (futura lejana o vieja).
+    if (week) set[week] = true;
+    return Object.keys(set).sort().reverse();
+  }, [week]);
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button
@@ -33,15 +47,20 @@ export function WeekStepper({ week, onChange, label }) {
       >
         <ChevronRight size={20} />
       </button>
-      <input
-        type="date"
+      <select
         value={week}
         onChange={(e) => {
           if (e.target.value) onChange(e.target.value);
         }}
         className="input w-auto"
         aria-label="Ir a una semana"
-      />
+      >
+        {options.map((w) => (
+          <option key={w} value={w}>
+            {weekLabel(w)}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

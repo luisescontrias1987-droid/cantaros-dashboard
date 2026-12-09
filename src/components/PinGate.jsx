@@ -1,16 +1,26 @@
-// Puerta con PIN antes de mostrar los datos.
-// El PIN 2026 es solo una guarda contra miradas accidentales en el
+// Selector de usuario + PIN antes de mostrar los datos.
+// Usuarios básicos definidos en el código (ver lib/users.js): Admin y
+// Luis Medellín entran con PIN 2026; Hostess entra directo y solo ve
+// Reservaciones. Es solo una guarda contra miradas accidentales en el
 // cliente, NO seguridad real. Ver README. La sesión se guarda en
-// sessionStorage para no pedirlo en cada vista.
+// sessionStorage para no pedirla en cada vista (por pestaña).
 // Diseño glassy (vista previa login-glassy): tarjeta de vidrio dividida,
-// formulario PIN a la izquierda y panel de marca con el logo a la derecha;
-// en móvil se apila con la marca arriba. Solo cambia el aspecto: la
-// lógica del PIN es la misma de antes.
-import React, { useRef, useState } from 'react';
+// formulario a la izquierda y panel de marca con el logo a la derecha;
+// en móvil se apila con la marca arriba.
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Lock } from 'lucide-react';
+import { ArrowLeft, CalendarCheck, Crown, Lock, LogIn, ShieldCheck } from 'lucide-react';
+import { USERS, clearSessionUser, saveSessionUser } from '../lib/users.js';
+
+const USER_ICONS = {
+  admin: ShieldCheck,
+  'luis-medellin': Crown,
+  hostess: CalendarCheck,
+};
 
 export default function PinGate({ onUnlock }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const selected = USERS.find((u) => u.id === selectedId) || null;
   const [digits, setDigits] = useState(['', '', '', '']);
   const [error, setError] = useState('');
   const inputsRef = useRef([]);
@@ -46,11 +56,17 @@ export default function PinGate({ onUnlock }) {
 
   const pin = digits.join('');
 
+  const enterAs = (user) => {
+    clearSessionUser();
+    saveSessionUser(user.id);
+    onUnlock(user);
+  };
+
   const submit = (e) => {
     if (e) e.preventDefault();
-    if (pin === '2026') {
-      sessionStorage.setItem('cantaros-pin-ok', '1');
-      onUnlock();
+    if (!selected || !selected.pin) return;
+    if (pin === selected.pin) {
+      enterAs(selected);
     } else {
       setError('PIN incorrecto. Inténtalo de nuevo.');
       setDigits(['', '', '', '']);
@@ -88,6 +104,17 @@ export default function PinGate({ onUnlock }) {
     if (inputsRef.current[focusIdx]) inputsRef.current[focusIdx].focus();
   };
 
+  const pickUser = (user) => {
+    setError('');
+    setDigits(['', '', '', '']);
+    setSelectedId(user.id);
+  };
+
+  // Al elegir un usuario con PIN, el foco va al primer dígito.
+  useEffect(() => {
+    if (selected && selected.pin && inputsRef.current[0]) inputsRef.current[0].focus();
+  }, [selected]);
+
   return (
     <div className="min-h-screen flex items-center justify-center p-4">
       <motion.div
@@ -97,46 +124,118 @@ export default function PinGate({ onUnlock }) {
         transition={{ duration: 0.4 }}
       >
         <div className="flex flex-col sm:flex-row">
-          {/* Formulario PIN */}
+          {/* Selector de usuario / PIN */}
           <div className="flex-1 p-6 sm:p-10 flex flex-col justify-center">
-            <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
-              Acceso al panel
-            </h1>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Ingresa tu PIN para ver el panel de Cántaros.
-            </p>
-            <form onSubmit={submit} className="mt-7">
-              <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
-                <Lock size={16} /> Escribe el PIN para entrar
-              </label>
-              <div className="mt-4 flex gap-3" onPaste={onPaste}>
-                {digits.map((d, i) => (
-                  <input
-                    key={i}
-                    ref={(el) => {
-                      inputsRef.current[i] = el;
-                    }}
-                    type="password"
-                    inputMode="numeric"
-                    autoComplete="off"
-                    aria-label={'Dígito ' + (i + 1) + ' del PIN'}
-                    maxLength={1}
-                    value={d}
-                    onChange={(e) => setDigit(i, e.target.value)}
-                    onKeyDown={(e) => onKeyDown(i, e)}
-                    autoFocus={i === 0}
-                    className="h-14 w-12 sm:h-16 sm:w-14 rounded-2xl border border-slate-300/70 bg-white/80 text-center text-2xl font-bold text-slate-900 shadow-inner focus:outline-none focus:ring-2 focus:ring-cyan-400 dark:border-white/20 dark:bg-white/10 dark:text-white"
-                  />
-                ))}
-              </div>
-              {error && <p className="mt-3 text-sm font-semibold text-red-600 dark:text-red-400">{error}</p>}
-              <button type="submit" className="btn-primary w-full justify-center mt-6">
-                Entrar
-              </button>
-            </form>
+            {!selected && (
+              <>
+                <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  Acceso al panel
+                </h1>
+                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                  Elige tu usuario para entrar al panel de Cántaros.
+                </p>
+                <div className="mt-7 space-y-3">
+                  {USERS.map((u) => {
+                    const Icon = USER_ICONS[u.id] || ShieldCheck;
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        onClick={() => pickUser(u)}
+                        className="w-full flex items-center gap-3 rounded-2xl border border-slate-300/70 bg-white/80 px-4 py-3.5 text-left shadow-sm transition hover:border-cyan-400 hover:bg-white focus:outline-none focus:ring-2 focus:ring-cyan-400 dark:border-white/20 dark:bg-white/10 dark:hover:border-cyan-400 min-h-[56px]"
+                      >
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-300">
+                          <Icon size={20} />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                            {u.name}
+                          </span>
+                          <span className="block text-xs text-slate-500 dark:text-slate-400 leading-tight">
+                            {u.roleLabel}
+                            {u.pin ? ' · PIN' : ' · Sin PIN'}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {selected && selected.pin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="self-start flex items-center gap-1 text-sm font-semibold text-cyan-600 dark:text-cyan-300 hover:underline min-h-[32px]"
+                >
+                  <ArrowLeft size={16} /> Cambiar de usuario
+                </button>
+                <h1 className="mt-4 text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  {selected.name}
+                </h1>
+                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                  {selected.roleLabel}
+                  {selected.subtitle ? ' · ' + selected.subtitle : ''} — ingresa tu PIN para entrar.
+                </p>
+                <form onSubmit={submit} className="mt-7">
+                  <label className="flex items-center gap-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+                    <Lock size={16} /> Escribe el PIN para entrar
+                  </label>
+                  <div className="mt-4 flex gap-3" onPaste={onPaste}>
+                    {digits.map((d, i) => (
+                      <input
+                        key={i}
+                        ref={(el) => {
+                          inputsRef.current[i] = el;
+                        }}
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        aria-label={'Dígito ' + (i + 1) + ' del PIN'}
+                        maxLength={1}
+                        value={d}
+                        onChange={(e) => setDigit(i, e.target.value)}
+                        onKeyDown={(e) => onKeyDown(i, e)}
+                        className="h-14 w-12 sm:h-16 sm:w-14 rounded-2xl border border-slate-300/70 bg-white/80 text-center text-2xl font-bold text-slate-900 shadow-inner focus:outline-none focus:ring-2 focus:ring-cyan-400 dark:border-white/20 dark:bg-white/10 dark:text-white"
+                      />
+                    ))}
+                  </div>
+                  {error && <p className="mt-3 text-sm font-semibold text-red-600 dark:text-red-400">{error}</p>}
+                  <button type="submit" className="btn-primary w-full justify-center mt-6">
+                    Entrar
+                  </button>
+                </form>
+              </>
+            )}
+
+            {selected && !selected.pin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  className="self-start flex items-center gap-1 text-sm font-semibold text-cyan-600 dark:text-cyan-300 hover:underline min-h-[32px]"
+                >
+                  <ArrowLeft size={16} /> Cambiar de usuario
+                </button>
+                <h1 className="mt-4 text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  {selected.name}
+                </h1>
+                <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                  {selected.roleLabel}
+                  {selected.subtitle ? ' · ' + selected.subtitle : ''} — este usuario entra sin PIN y
+                  solo puede ver y capturar reservaciones.
+                </p>
+                <button type="button" onClick={() => enterAs(selected)} className="btn-primary w-full justify-center mt-7">
+                  <LogIn size={16} /> Entrar como Hostess
+                </button>
+              </>
+            )}
+
             <p className="mt-5 text-xs text-slate-400 dark:text-slate-500">
-              El PIN solo evita que alguien abra el dashboard por accidente. No es seguridad real: para cuentas por
-              persona se usa Supabase Auth.
+              Estos usuarios solo evitan que alguien abra el dashboard por accidente en este dispositivo.
+              No es seguridad real: para cuentas por persona se usa Supabase Auth.
             </p>
           </div>
           {/* Panel de marca: logo navideño COMPUESTO e INTERACTIVO — base
