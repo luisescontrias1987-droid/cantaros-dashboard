@@ -96,6 +96,10 @@ export function DashboardProvider({ children }) {
   const [vendedorRows, setVendedorRows] = useState([]);
   const [undoStaff, setUndoStaff] = useState(null);
   const undoTimerRef = useRef(null);
+  // Si el usuario ya eligió semana a mano (desplegable del Topbar),
+  // loadAll conserva su elección; si no, el Panel abre en la última
+  // semana CON VENTAS (la más reciente de ventas_semanales).
+  const userPickedWeekRef = useRef(false);
 
   const stateRef = useRef({});
   stateRef.current = {
@@ -268,7 +272,17 @@ export function DashboardProvider({ children }) {
     });
     const list = Object.keys(all).sort().reverse();
     if (!list.length) list.push(FALLBACK_WEEK);
-    return { list, selected: list.indexOf(current) !== -1 ? current : list[0] };
+    // Última semana CON VENTAS (ventas_semanales); si no hay ventas, la
+    // más reciente de la lista combinada. FALLBACK_WEEK solo es el
+    // placeholder inicial antes de cargar.
+    const latestSales = weeksArr.length
+      ? weeksArr.map((w) => w.week_start).sort().reverse()[0]
+      : null;
+    const fallback = latestSales || list[0];
+    if (userPickedWeekRef.current) {
+      return { list, selected: list.indexOf(current) !== -1 ? current : fallback };
+    }
+    return { list, selected: fallback };
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -345,6 +359,8 @@ export function DashboardProvider({ children }) {
 
   const changeWeek = useCallback(
     async (w) => {
+      // Elección manual del usuario: a partir de aquí loadAll la conserva.
+      userPickedWeekRef.current = true;
       setSelectedWeek(w);
       setStatusText('Cargando periodo…');
       await loadWeekData({ week: w });
