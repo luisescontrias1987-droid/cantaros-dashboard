@@ -68,6 +68,29 @@ export default function Inventory({ area, query }) {
     };
   }, [rowsRaw]);
 
+  // Alertas de inventario del área y semana que se está viendo: top 3
+  // faltantes por $ y top 2 sobrantes por $ (misma lógica que vivía en el
+  // Panel; aquí va al final de la sección, no arriba).
+  const alerts = useMemo(() => {
+    const out = [];
+    const derived = rowsRaw.map(rowDerived);
+    const loss = derived
+      .filter((r) => num(r.perdido_pesos) > 0)
+      .sort((a, b) => num(b.perdido_pesos) - num(a.perdido_pesos))
+      .slice(0, 3);
+    loss.forEach((r) => {
+      out.push({ kind: 'perdido', text: r.producto + ' · faltante ' + fmtMoney(r.perdido_pesos) + ' (' + fmtNum(r.perdido) + ' uds)' });
+    });
+    const sob = derived
+      .filter((r) => num(r.sobrante_pesos) > 0)
+      .sort((a, b) => num(b.sobrante_pesos) - num(a.sobrante_pesos))
+      .slice(0, 2);
+    sob.forEach((r) => {
+      out.push({ kind: 'sobrante', text: r.producto + ' · sobrante ' + fmtMoney(r.sobrante_pesos) + ' (' + fmtNum(r.sobrante) + ' uds) — posible error de captura' });
+    });
+    return out;
+  }, [rowsRaw]);
+
   return (
     <div className="space-y-5">
       <div className="glass-card rounded-3xl px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -193,6 +216,26 @@ export default function Inventory({ area, query }) {
           {!rows.length && <p className="text-sm text-slate-500 dark:text-slate-400">Sin productos para este filtro.</p>}
         </div>
       </div>
+
+      {rowsRaw.length > 0 && (
+        <div className="glass-card rounded-3xl p-4 sm:p-5">
+          <SectionTitle title="Alertas de inventario" subtitle={'Faltantes y sobrantes de la ' + weekLabel(invWeek) + ' · ' + (area === 'barra' ? 'barra' : 'cocina')} />
+          <ul className="mt-3 space-y-2">
+            {alerts.map((a, i) => (
+              <li key={i} className="flex items-start gap-2 text-sm">
+                <AlertTriangle size={16} className={'mt-0.5 shrink-0 ' + (a.kind === 'perdido' ? 'text-red-500' : 'text-amber-500')} />
+                <span className="text-slate-700 dark:text-slate-200">{a.text}</span>
+              </li>
+            ))}
+            {!alerts.length && <li className="text-sm text-slate-500 dark:text-slate-400">Sin faltantes ni sobrantes en la semana.</li>}
+          </ul>
+          <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">
+            Valor total: <b className="text-slate-800 dark:text-slate-100">{fmtMoney(summary.valor_total)}</b> · Perdido:{' '}
+            <b className="text-red-600 dark:text-red-400">{fmtMoney(summary.perdido_pesos)}</b> · Sobrante:{' '}
+            <b className="text-amber-600 dark:text-amber-400">{fmtMoney(summary.sobrante_pesos)}</b>
+          </p>
+        </div>
+      )}
 
       {!rowsRaw.length && (
         <EmptyState

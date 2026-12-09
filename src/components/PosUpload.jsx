@@ -1,5 +1,5 @@
 // Subida del reporte POS de Soft Restaurant + semanas cargadas.
-// Vive SOLO en el Panel. Detecta la semana del periodo del propio reporte
+// Vive en Captura, debajo de la tarjeta de inventario. Detecta la semana
 // ("PRODUCTOS VENDIDOS DEL 01/11/2026 AL 09/11/2026"); si no trae periodo,
 // del nombre de la hoja o del archivo; si no, de la semana elegida.
 import React, { useEffect, useMemo, useState } from 'react';

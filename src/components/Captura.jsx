@@ -1,13 +1,14 @@
-// Captura semanal: subida de inventarios de barra y cocina.
+// Captura semanal: subida de inventarios de barra y cocina, y subida
+// del reporte POS de Soft Restaurant (debajo de la tarjeta de inventario).
 // La venta por mesero ya NO se captura a mano: ahora se sube el
 // reporte "productos vendidos por mesero" en la sección Vendedores,
 // que detecta la semana de cada venta y saca métricas y tops.
-// La subida del reporte POS vive solo en el Panel.
 import React, { useEffect, useMemo, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { useDashboard } from '../store/DashboardContext.jsx';
 import { fmtMoney, prevWeekMonday, recentWeekMondays, weekLabel } from '../lib/utils.js';
 import { SectionTitle } from './ui.jsx';
+import PosUpload from './PosUpload.jsx';
 
 export default function Captura() {
   const d = useDashboard();
@@ -92,6 +93,8 @@ export default function Captura() {
         </form>
         {invStatus && <p className="mt-3 text-sm text-slate-600 dark:text-slate-300">{invStatus}</p>}
       </div>
+
+      <PosUpload />
     </div>
   );
 }
