@@ -29,6 +29,7 @@ export async function sb(resource, opts = {}) {
   if (opts.select) qs.set('select', opts.select);
   if (opts.order) qs.set('order', opts.order);
   if (opts.limit) qs.set('limit', String(opts.limit));
+  if (opts.offset != null) qs.set('offset', String(opts.offset));
   if (opts.query)
     Object.keys(opts.query).forEach((k) => {
       const v = opts.query[k];
@@ -65,8 +66,28 @@ export async function sb(resource, opts = {}) {
   return data;
 }
 
-export async function sbChunks(resource, rows, opts = {}) {
-  // Inserta en bloques de 40 filas para no saturar la petición.
+// Lee TODAS las filas de un recurso paginando con limit/offset, porque
+// PostgREST limita cada respuesta a 1,000 renglones aunque se pida más
+// (pedir limit: 5000 devuelve solo 1,000 sin avisar). Pide páginas de
+// 1,000 hasta recibir una página corta o vacía. Corta también si una
+// página no hace crecer el acumulado o si se llega al tope de páginas,
+// para no entrar nunca en bucle infinito. Solo para lecturas GET.
+export async function sbAll(resource, opts = {}) {
+  const PAGE = 1000;
+  const MAX_PAGES = 200; // tope de seguridad: 200,000 filas
+  const out = [];
+  for (let p = 0; p < MAX_PAGES; p++) {
+    const page = (await sb(resource, { ...opts, limit: PAGE, offset: p * PAGE })) || [];
+    if (!Array.isArray(page) || !page.length) break;
+    const before = out.length;
+    out.push(...page);
+    if (page.length < PAGE) break;
+    if (out.length <= before) break;
+  }
+  return out;
+}
+
+export async function sbChunks(resource, rows, opts = {}) {  // Inserta en bloques de 40 filas para no saturar la petición.
   const out = [];
   for (let i = 0; i < rows.length; i += 40) {
     const chunk = rows.slice(i, i + 40);

@@ -13,6 +13,7 @@ import {
   FALLBACK_WEEK,
   loadConfig as loadCfg,
   sb,
+  sbAll,
   sbChunks,
   storageDelete,
   storageUpload,
@@ -261,12 +262,12 @@ export function DashboardProvider({ children }) {
         ? { week_start: 'eq.' + w }
         : { week_start: ['gte.' + range.gte, 'lte.' + range.lte] };
     try {
-      setSalesRows((await sb('weekly_sales', { select: '*', query: q, order: 'total.desc', limit: 5000 })) || []);
+      setSalesRows((await sbAll('weekly_sales', { select: '*', query: q, order: 'total.desc' })) || []);
     } catch (e) {
       setSalesRows([]);
     }
     try {
-      const imp = (await sb('ventas_pos_import', { select: 'clave,descripcion', query: q, limit: 5000 })) || [];
+      const imp = (await sbAll('ventas_pos_import', { select: 'clave,descripcion', query: q })) || [];
       const desc = {};
       imp.forEach((r) => {
         desc[String(r.clave)] = r.descripcion;
@@ -292,7 +293,7 @@ export function DashboardProvider({ children }) {
   const loadPosMap = useCallback(async () => {
     try {
       const rows =
-        (await sb('mapeo_pos', { select: 'pos_clave,product_clave,unit_cost', limit: 1000 })) || [];
+        (await sbAll('mapeo_pos', { select: 'pos_clave,product_clave,unit_cost' })) || [];
       const map = {};
       rows.forEach((r) => {
         if (r.pos_clave && r.product_clave) {
@@ -333,10 +334,10 @@ export function DashboardProvider({ children }) {
   const loadAll = useCallback(async () => {
     try {
       const results = await Promise.all([
-        sb('ventas_semanales', { select: '*', order: 'week_start.desc' }),
-        sb('inventario_semanal_resumen', { select: '*', order: 'week_start.desc' }),
-        sb('products', { select: 'clave,nombre,grupo,precio_pos,costo_unitario', order: 'nombre.asc' }),
-        sb('documents', { select: '*', order: 'title.asc' }),
+        sbAll('ventas_semanales', { select: '*', order: 'week_start.desc' }),
+        sbAll('inventario_semanal_resumen', { select: '*', order: 'week_start.desc' }),
+        sbAll('products', { select: 'clave,nombre,grupo,precio_pos,costo_unitario', order: 'nombre.asc' }),
+        sbAll('documents', { select: '*', order: 'title.asc' }),
       ]);
       const w = results[0] || [];
       const inv = results[1] || [];
@@ -441,10 +442,9 @@ export function DashboardProvider({ children }) {
   // visible. La semana visible es independiente de la del Panel.
   const refreshVendedores = useCallback(async (weekOverride) => {
     const all =
-      (await sb('ventas_vendedor_detalle', {
+      (await sbAll('ventas_vendedor_detalle', {
         select: 'week_start,total',
         order: 'week_start.desc',
-        limit: 5000,
       })) || [];
     const byWeek = {};
     all.forEach((r) => {
@@ -461,11 +461,10 @@ export function DashboardProvider({ children }) {
     if (current) {
       setVendedorWeek(current);
       setVendedorRows(
-        (await sb('ventas_vendedor_detalle', {
+        (await sbAll('ventas_vendedor_detalle', {
           select: '*',
           query: { week_start: 'eq.' + current },
           order: 'fecha.asc',
-          limit: 5000,
         })) || [],
       );
     } else {
@@ -644,7 +643,7 @@ export function DashboardProvider({ children }) {
       const name = String(nombre || '').trim();
       if (!name) throw new Error('El producto necesita un nombre.');
       if (!grupo) throw new Error('Elige un grupo para el producto.');
-      const existing = (await sb('products', { select: 'clave', limit: 500 })) || [];
+      const existing = (await sbAll('products', { select: 'clave' })) || [];
       let max = 0;
       existing.forEach((p) => {
         const m = /^B(\d+)$/.exec(String(p.clave || ''));
@@ -691,12 +690,11 @@ export function DashboardProvider({ children }) {
   const loadUnmappedPos = useCallback(async () => {
     try {
       const [rows, imp] = await Promise.all([
-        sb('weekly_sales', {
+        sbAll('weekly_sales', {
           select: 'week_start,pos_clave,total,qty',
           query: { product_clave: 'is.null' },
-          limit: 5000,
         }),
-        sb('ventas_pos_import', { select: 'clave,descripcion', limit: 5000 }),
+        sbAll('ventas_pos_import', { select: 'clave,descripcion' }),
       ]);
       const desc = {};
       (imp || []).forEach((r) => {
@@ -819,11 +817,10 @@ export function DashboardProvider({ children }) {
   /* ---------------- eliminar semana de ventas (PIN en la UI) ---------------- */
   const refreshUploadedWeeks = useCallback(async () => {
     const rows =
-      (await sb('weekly_sales', {
+      (await sbAll('weekly_sales', {
         select: 'week_start',
         query: { source: 'eq.soft_restaurant' },
         order: 'week_start.desc',
-        limit: 5000,
       })) || [];
     const counts = {};
     rows.forEach((r) => {

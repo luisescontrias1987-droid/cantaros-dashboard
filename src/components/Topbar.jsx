@@ -2,7 +2,7 @@
 // Para Hostess se ocultan buscador, semana y periodo (no los necesita en Reservaciones).
 import React from 'react';
 import { Search, ChevronDown, LogOut } from 'lucide-react';
-import { weekLabel } from '../lib/utils.js';
+import { weekLabel, weekNum } from '../lib/utils.js';
 import { ThemeSelector } from './ThemeSelector.jsx';
 
 export default function Topbar({
@@ -37,18 +37,39 @@ export default function Topbar({
       )}
       {!isHostess && (
         <div className="relative flex-1 sm:flex-none min-w-0">
-          <select
-            value={selectedWeek}
-            onChange={(e) => onWeekChange(e.target.value)}
-            className="input appearance-none pr-8 font-semibold text-slate-800 dark:text-slate-100 w-full sm:w-auto"
-            aria-label="Semana"
-          >
-            {weekOptions.map((w) => (
-              <option key={w.week_start} value={w.week_start}>
-                {weekLabel(w.week_start)}
-              </option>
-            ))}
-          </select>
+          {/* Móvil: etiqueta corta ("Semana 49") para que no se recorte;
+              el rango completo se ve en la tarjeta de periodo del Panel.
+              Cada select va envuelto en un div porque la clase .input
+              fija display:block y anularía hidden/sm:hidden en el select. */}
+          <div className="sm:hidden">
+            <select
+              value={selectedWeek}
+              onChange={(e) => onWeekChange(e.target.value)}
+              className="input appearance-none pr-8 font-semibold text-slate-800 dark:text-slate-100 w-full"
+              aria-label="Semana"
+            >
+              {weekOptions.map((w) => (
+                <option key={w.week_start} value={w.week_start}>
+                  {'Semana ' + weekNum(w.week_start)}
+                </option>
+              ))}
+            </select>
+          </div>
+          {/* Escritorio: etiqueta completa con el rango de fechas. */}
+          <div className="hidden sm:block">
+            <select
+              value={selectedWeek}
+              onChange={(e) => onWeekChange(e.target.value)}
+              className="input appearance-none pr-8 font-semibold text-slate-800 dark:text-slate-100 w-full sm:w-auto"
+              aria-label="Semana"
+            >
+              {weekOptions.map((w) => (
+                <option key={w.week_start} value={w.week_start}>
+                  {weekLabel(w.week_start)}
+                </option>
+              ))}
+            </select>
+          </div>
           <ChevronDown size={16} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
         </div>
       )}
