@@ -1,6 +1,6 @@
 // Lectura de archivos (CSV / Excel con SheetJS) e inventario derivado.
 // Portado de vercel-app/index.html.
-import { num } from './utils.js';
+import { mondayOf, num, toISODate } from './utils.js';
 
 let xlsxPromise = null;
 export function ensureXLSX() {
@@ -58,6 +58,124 @@ export function parseCSV(text) {
     rows.push(cur);
   }
   return rows.filter((r) => r.some((c) => String(c).trim() !== ''));
+}
+
+// Fecha de Excel: acepta Date, serial numérico de Excel (días desde
+// 1899-12-30, lo que devuelve SheetJS sin cellDates) o texto
+// dd/mm/aaaa o aaaa-mm-dd. Devuelve Date local (sin hora) o null.
+export function parseExcelDate(v) {
+  if (v == null || v === '') return null;
+  if (v instanceof Date) {
+    if (isNaN(v)) return null;
+    return new Date(v.getFullYear(), v.getMonth(), v.getDate());
+  }
+  if (typeof v === 'number' && isFinite(v) && v > 20000 && v < 80000) {
+    const d = new Date(Math.round((v - 25569) * 86400000));
+    if (isNaN(d)) return null;
+    return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+  const s = String(v).trim();
+  let m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return null;
+}
+
+// Reporte Soft Restaurant "PRODUCTOS VENDIDOS POR MESERO".
+// Columnas: FOLIO, SERIEFOLIO, NUMCHEQUE, FECHA, CIERRE, MESA, MESERO,
+// DESCUENTOCUENTA, CANTIDAD, CLAVEPROD, PRECIO, DESCUENTO,
+// IDMESEROPRODUCTO, MOVIMIENTO, NOMBRE, DESCRIPCIONPRODUCTO,
+// CLAVEGRUPO, DESCRIPCIONGRUPO, OBSERVACIONES.
+// Reglas verificadas con el archivo SEMANA_49:
+// - PRECIO ya trae el descuento aplicado (DESCUENTO es el %: Costillas
+//   $949 al 20% = $759.20). El total del renglón es CANTIDAD × PRECIO;
+//   NO se resta el descuento otra vez.
+// - MESERO es el id numérico; NOMBRE es el vendedor ('BARRA' o
+//   'PARA LLEVAR' cuando es venta de estación, no de mesero).
+// - La semana ISO sale de FECHA (lunes). Un archivo puede traer varias
+//   semanas (el de la 49 trae 3–6 dic = semana 49 y 7 dic = semana 50).
+// - MOVIMIENTO es el número de renglón dentro del cheque; junto con
+//   FOLIO + NUMCHEQUE identifica el renglón (IDMESEROPRODUCTO es
+//   constante por folio y NO sirve de clave). Si el archivo no trae
+//   MOVIMIENTO, se numera por orden dentro de cada folio.
+// Devuelve { rows, weeks, skipped }: rows con week_start, fecha
+// (aaaa-mm-dd), folio, numcheque, mesa, mesero_id, mesero, cantidad,
+// claveprod, precio, descuento_pct, movimiento, producto, grupo, total;
+// weeks ordenadas desc con renglones, total y vendedores por semana.
+export function parseVendedoresReport(rows) {
+  const headerAt = findHeaderRow(rows, 'folio');
+  if (headerAt === -1) throw new Error('El archivo no trae la columna FOLIO del reporte de ventas por mesero.');
+  const idx = headerIndex(rows[headerAt]);
+  const need = ['folio', 'fecha', 'mesero', 'cantidad', 'precio', 'nombre'];
+  if (need.some((n) => idx[n] == null)) {
+    throw new Error('El archivo no trae las columnas del reporte (FOLIO, FECHA, MESERO, CANTIDAD, PRECIO, NOMBRE).');
+  }
+  const out = [];
+  const perFolio = {};
+  let skipped = 0;
+  for (let i = headerAt + 1; i < rows.length; i++) {
+    const r = rows[i];
+    const folioRaw = pick(r, idx, ['folio']);
+    if (folioRaw == null || String(folioRaw).trim() === '') {
+      skipped++;
+      continue;
+    }
+    const folio = Math.trunc(num(folioRaw));
+    if (!folio) {
+      skipped++;
+      continue;
+    }
+    const fecha = parseExcelDate(pick(r, idx, ['fecha']));
+    const mesero = String(pick(r, idx, ['nombre']) || '').trim();
+    if (!fecha || !mesero) {
+      skipped++;
+      continue;
+    }
+    const numchequeRaw = pick(r, idx, ['numcheque']);
+    const numcheque = numchequeRaw == null || String(numchequeRaw).trim() === '' ? null : Math.trunc(num(numchequeRaw));
+    const folioKey = folio + '|' + (numcheque == null ? '' : numcheque);
+    const movRaw = pick(r, idx, ['movimiento']);
+    let movimiento;
+    if (movRaw == null || String(movRaw).trim() === '') {
+      perFolio[folioKey] = (perFolio[folioKey] || 0) + 1;
+      movimiento = perFolio[folioKey];
+    } else {
+      movimiento = Math.trunc(num(movRaw));
+    }
+    const cantidad = num(pick(r, idx, ['cantidad']));
+    const precio = num(pick(r, idx, ['precio']));
+    out.push({
+      week_start: toISODate(mondayOf(fecha)),
+      fecha: toISODate(fecha),
+      folio,
+      numcheque,
+      mesa: String(pick(r, idx, ['mesa']) || '').trim() || null,
+      mesero_id: Math.trunc(num(pick(r, idx, ['mesero']))) || null,
+      mesero,
+      cantidad,
+      claveprod: String(pick(r, idx, ['claveprod']) || '').trim() || null,
+      precio,
+      descuento_pct: num(pick(r, idx, ['descuento'])),
+      movimiento,
+      producto: String(pick(r, idx, ['descripcionproducto']) || '').trim() || null,
+      grupo: String(pick(r, idx, ['descripciongrupo']) || '').trim() || null,
+      total: Math.round(cantidad * precio * 100) / 100,
+    });
+  }
+  // Resumen por semana (desc): renglones, total y vendedores.
+  const byWeek = {};
+  out.forEach((o) => {
+    const w = byWeek[o.week_start] || (byWeek[o.week_start] = { week: o.week_start, rows: 0, total: 0, sellers: {} });
+    w.rows += 1;
+    w.total = Math.round((w.total + o.total) * 100) / 100;
+    w.sellers[o.mesero] = true;
+  });
+  const weeks = Object.keys(byWeek)
+    .sort()
+    .reverse()
+    .map((k) => ({ week: byWeek[k].week, rows: byWeek[k].rows, total: byWeek[k].total, sellers: Object.keys(byWeek[k].sellers).length }));
+  return { rows: out, weeks, skipped };
 }
 
 // Lee el periodo de las filas de título del reporte POS, por ejemplo
