@@ -50,6 +50,23 @@ import {
 import { POS_MAP } from '../lib/posMap.js';
 import { invSummary, periodRange } from '../lib/period.js';
 
+// Mapa efectivo POS: el estático (POS_MAP) + el guardado en la BD
+// (mapeo_pos); si hay conflicto, GANA LA BD. Las entradas con
+// product_clave null (ej. 10005 CLAMATO PARA CERVEZA) no cuentan
+// como mapeo: esas filas siguen en "Sin grupo".
+function effectivePosMapFrom(dbMap) {
+  const eff = {};
+  Object.keys(POS_MAP).forEach((k) => {
+    const m = POS_MAP[k];
+    if (m && m[0]) eff[k] = m;
+  });
+  Object.keys(dbMap || {}).forEach((k) => {
+    const m = dbMap[k];
+    if (m && m[0]) eff[k] = m;
+  });
+  return eff;
+}
+
 const DashboardContext = createContext(null);
 
 export function useDashboard() {
@@ -69,6 +86,10 @@ export function DashboardProvider({ children }) {
   const [productsByClave, setProductsByClave] = useState({});
   const [salesRows, setSalesRows] = useState([]);
   const [salesDesc, setSalesDesc] = useState({});
+  // Mapeo POS guardado en la BD (tabla mapeo_pos, editor en Captura):
+  // { [pos_clave]: [product_clave, unit_cost] }. Se lee al arrancar y
+  // se combina con POS_MAP; la BD gana si hay conflicto.
+  const [posMapDb, setPosMapDb] = useState({});
   const [invResumen, setInvResumen] = useState([]);
   const [invBarra, setInvBarra] = useState([]);
   const [invCocina, setInvCocina] = useState([]);
@@ -101,10 +122,13 @@ export function DashboardProvider({ children }) {
   // semana CON VENTAS (la más reciente de ventas_semanales).
   const userPickedWeekRef = useRef(false);
 
+  // Mapa efectivo POS (estático + BD): se recalcula cuando cambia posMapDb.
+  const effectivePosMap = useMemo(() => effectivePosMapFrom(posMapDb), [posMapDb]);
+
   const stateRef = useRef({});
   stateRef.current = {
     weeks, selectedWeek, period, horariosWeek, products, productsByClave,
-    salesRows, salesDesc, invResumen, invBarra, invCocina, invViewWeekBarra,
+    salesRows, salesDesc, posMapDb, effectivePosMap, invResumen, invBarra, invCocina, invViewWeekBarra,
     invViewWeekCocina, docs, staff, horarios, eventos, reservacionesWeek,
     reservaciones, horariosReady, loaded,
     vendedorWeeks, vendedorWeek, vendedorRows, undoStaff,
@@ -262,6 +286,27 @@ export function DashboardProvider({ children }) {
     await loadVisitasData();
   }, [loadHorariosData, loadReservacionesData, loadVisitasData, loadInvArea]);
 
+  // Mapeo POS de la BD (tabla mapeo_pos, editor en Captura): si la tabla
+  // aún no existe (falta correr el SQL del editor), no rompe el
+  // arranque: la app sigue con el mapa estático y el editor avisa al guardar.
+  const loadPosMap = useCallback(async () => {
+    try {
+      const rows =
+        (await sb('mapeo_pos', { select: 'pos_clave,product_clave,unit_cost', limit: 1000 })) || [];
+      const map = {};
+      rows.forEach((r) => {
+        if (r.pos_clave && r.product_clave) {
+          map[String(r.pos_clave)] = [r.product_clave, r.unit_cost == null ? null : num(r.unit_cost)];
+        }
+      });
+      setPosMapDb(map);
+      return map;
+    } catch (e) {
+      setPosMapDb({});
+      return {};
+    }
+  }, []);
+
   const buildWeekList = useCallback((weeksArr, invArr, current) => {
     const all = {};
     weeksArr.forEach((w) => {
@@ -307,6 +352,7 @@ export function DashboardProvider({ children }) {
         byClave[p.clave] = p;
       });
       setProductsByClave(byClave);
+      await loadPosMap();
       setLoaded(true);
       setLiveError(null);
       setLive(true);
@@ -338,7 +384,7 @@ export function DashboardProvider({ children }) {
       setStatusText('Error al leer Supabase');
       throw e;
     }
-  }, [buildWeekList, loadWeekData]);
+  }, [buildWeekList, loadWeekData, loadPosMap]);
 
   const boot = useCallback(async () => {
     const ok = await loadCfg();
@@ -521,7 +567,9 @@ export function DashboardProvider({ children }) {
           venta_total_precio_catalogo: num(pick(r, idx, ['venta_total_precio_catalogo'])),
           tasa_iva: num(pick(r, idx, ['tasa_iva'])),
         });
-        const map = POS_MAP[clave];
+        // Mapa efectivo (estático + BD): las claves mapeadas desde el
+        // editor en Captura ya aplican a las subidas nuevas.
+        const map = (stateRef.current.effectivePosMap || POS_MAP)[clave];
         const qty = num(pick(r, idx, ['cantidad']));
         const price = num(pick(r, idx, ['precio']));
         const total = num(pick(r, idx, ['venta_total']));
@@ -558,6 +606,140 @@ export function DashboardProvider({ children }) {
     },
     [loadAll],
   );
+
+  /* ---------------- mapeo POS (editor en Captura) ---------------- */
+  // Guarda (o actualiza) el mapeo de una clave POS en la BD (mapeo_pos):
+  // a partir de aquí las subidas nuevas del reporte POS ya usan este
+  // producto y costo. Si la clave ya estaba en el mapa estático, la BD
+  // gana. No toca el costo del producto base: el costo del mapeo es
+  // independiente (un mismo producto base puede venderse a distinto
+  // costo por presentación, ej. Pacífico Suave).
+  const savePosMapping = useCallback(
+    async (posClave, productClave, unitCost) => {
+      const body = {
+        pos_clave: String(posClave),
+        product_clave: productClave,
+        unit_cost: unitCost == null || unitCost === '' ? null : num(unitCost),
+        updated_at: new Date().toISOString(),
+      };
+      await sb('mapeo_pos', {
+        method: 'POST',
+        body,
+        prefer: 'resolution=merge-duplicates,return=representation',
+        query: { on_conflict: 'pos_clave' },
+      });
+      setPosMapDb((prev) => ({ ...prev, [String(posClave)]: [productClave, body.unit_cost] }));
+      await loadAll();
+      return body;
+    },
+    [loadAll],
+  );
+
+  // Crea un producto base nuevo en products. La clave es la siguiente
+  // B + número libre (las claves son B001..B193 y contiguas); se lee
+  // la lista fresca antes de generarla para no chocar. El costo puede
+  // quedar null (se puede poner después); la app ya muestra "—".
+  const createBaseProduct = useCallback(
+    async ({ nombre, grupo, precio_pos, costo_unitario }) => {
+      const name = String(nombre || '').trim();
+      if (!name) throw new Error('El producto necesita un nombre.');
+      if (!grupo) throw new Error('Elige un grupo para el producto.');
+      const existing = (await sb('products', { select: 'clave', limit: 500 })) || [];
+      let max = 0;
+      existing.forEach((p) => {
+        const m = /^B(\d+)$/.exec(String(p.clave || ''));
+        if (m) max = Math.max(max, parseInt(m[1], 10));
+      });
+      const clave = 'B' + String(max + 1).padStart(3, '0');
+      const body = {
+        clave,
+        nombre: name,
+        grupo,
+        precio_pos: precio_pos == null || precio_pos === '' ? null : num(precio_pos),
+        costo_unitario: costo_unitario == null || costo_unitario === '' ? null : num(costo_unitario),
+      };
+      const inserted = await sb('products', { method: 'POST', body, prefer: 'return=representation' });
+      await loadAll();
+      return (Array.isArray(inserted) ? inserted[0] : inserted) || body;
+    },
+    [loadAll],
+  );
+
+  // Corrige las ventas YA subidas de una clave POS: pone product_clave
+  // y unit_cost (del mapa efectivo) a las filas que hoy tienen
+  // product_clave NULL. Devuelve cuántas filas se corrigieron.
+  const applyMappingToHistory = useCallback(
+    async (posClave) => {
+      const map = (stateRef.current.effectivePosMap || {})[String(posClave)];
+      if (!map || !map[0]) throw new Error('Esa clave POS no tiene mapeo guardado.');
+      const updated =
+        (await sb('weekly_sales', {
+          method: 'PATCH',
+          query: { pos_clave: 'eq.' + String(posClave), product_clave: 'is.null' },
+          body: { product_clave: map[0], unit_cost: map[1] == null ? null : map[1] },
+          prefer: 'return=representation',
+        })) || [];
+      await loadAll();
+      return { count: Array.isArray(updated) ? updated.length : 0 };
+    },
+    [loadAll],
+  );
+
+  // Productos POS sin mapear (filas de weekly_sales con product_clave
+  // NULL), agrupados por clave POS: venta total, unidades y semanas
+  // donde aparece, con su descripción del reporte importado.
+  const loadUnmappedPos = useCallback(async () => {
+    try {
+      const [rows, imp] = await Promise.all([
+        sb('weekly_sales', {
+          select: 'week_start,pos_clave,total,qty',
+          query: { product_clave: 'is.null' },
+          limit: 5000,
+        }),
+        sb('ventas_pos_import', { select: 'clave,descripcion', limit: 5000 }),
+      ]);
+      const desc = {};
+      (imp || []).forEach((r) => {
+        desc[String(r.clave)] = r.descripcion;
+      });
+      const agg = {};
+      (rows || []).forEach((r) => {
+        const k = String(r.pos_clave);
+        const a = agg[k] || (agg[k] = { pos_clave: k, descripcion: desc[k] || null, total: 0, qty: 0, weeks: {} });
+        a.total += num(r.total);
+        a.qty += num(r.qty);
+        a.weeks[r.week_start] = true;
+      });
+      return Object.values(agg)
+        .map((a) => ({
+          ...a,
+          weeks: Object.keys(a.weeks).sort(),
+          avgPrice: a.qty ? Math.round((a.total / a.qty) * 100) / 100 : null,
+        }))
+        .sort((a, b) => b.total - a.total);
+    } catch (e) {
+      return [];
+    }
+  }, []);
+
+  // Busca en el catálogo POS importado (ventas_pos_import) por
+  // descripción, para revisar o cambiar un mapeo ya existente.
+  const searchPosCatalog = useCallback(async (q) => {
+    const query = String(q || '').trim();
+    if (query.length < 2) return [];
+    try {
+      const rows =
+        (await sb('ventas_pos_import', {
+          select: 'clave,descripcion',
+          query: { descripcion: 'ilike.*' + query + '*' },
+          order: 'descripcion.asc',
+          limit: 20,
+        })) || [];
+      return rows.map((r) => ({ pos_clave: String(r.clave), descripcion: r.descripcion }));
+    } catch (e) {
+      return [];
+    }
+  }, []);
 
   const uploadInventory = useCallback(
     async ({ file, area, week }) => {
@@ -968,6 +1150,7 @@ export function DashboardProvider({ children }) {
       live, liveError, configNeeded, statusText,
       weeks, selectedWeek, period, horariosWeek,
       products, productsByClave, salesRows, salesDesc,
+      posMapDb, effectivePosMap,
       invResumen, invBarra, invCocina, invViewWeekBarra, invViewWeekCocina,
       docs, staff, horarios, eventos, horariosReady, loaded,
       reservacionesWeek, reservaciones, visitas,
@@ -976,11 +1159,13 @@ export function DashboardProvider({ children }) {
       setLive, setStatusText, setSelectedWeek, setPeriod, setHorariosWeek,
       setVendedorWeek,
       boot, loadAll, loadWeekData, loadHorariosData, loadReservacionesData,
-      loadVisitasData,
+      loadVisitasData, loadPosMap,
       changeWeek, changePeriod, changeHorariosWeek, changeReservacionesWeek,
       changeInvWeek, invWeeksFor,
       refreshVendedores, uploadVendedores, deleteVendedorWeek,
       uploadPOS, uploadInventory,
+      savePosMapping, createBaseProduct, applyMappingToHistory,
+      loadUnmappedPos, searchPosCatalog,
       refreshUploadedWeeks, deleteWeek,
       reloadDocs, uploadDoc, deleteDoc,
       saveShift, saveStaffEdit, deleteStaff, undoStaffChange, submitStaff,
@@ -998,16 +1183,19 @@ export function DashboardProvider({ children }) {
     [
       live, liveError, configNeeded, statusText, weeks, selectedWeek, period,
       horariosWeek, products, productsByClave, salesRows, salesDesc, invResumen,
+      posMapDb, effectivePosMap,
       invBarra, invCocina, invViewWeekBarra, invViewWeekCocina, docs, staff, horarios,
       eventos, horariosReady, loaded, reservacionesWeek, reservaciones,
       visitas,
       vendedorWeeks, vendedorWeek, vendedorRows,
       undoStaff, boot, loadAll, loadWeekData, loadHorariosData,
-      loadReservacionesData, loadVisitasData,
+      loadReservacionesData, loadVisitasData, loadPosMap,
       changeWeek, changePeriod, changeHorariosWeek,
       changeReservacionesWeek, changeInvWeek, invWeeksFor,
       refreshVendedores, uploadVendedores,
       deleteVendedorWeek, uploadPOS, uploadInventory, refreshUploadedWeeks,
+      savePosMapping, createBaseProduct, applyMappingToHistory,
+      loadUnmappedPos, searchPosCatalog,
       deleteWeek, reloadDocs, uploadDoc, deleteDoc, saveShift, saveStaffEdit,
       deleteStaff, undoStaffChange, submitStaff, submitEvent, updateEvent,
       deleteEvent, submitVisita, updateVisita, deleteVisita,
