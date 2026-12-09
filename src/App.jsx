@@ -74,12 +74,13 @@ export default function App() {
 
   const navigate = useCallback((v) => {
     if (v === 'subir-pos') {
-      // "Subir reporte POS" vive solo en el Panel: ir al Panel y bajar a la tarjeta.
-      setView('panel');
+      // "Subir reporte POS" vive en Captura, debajo de la tarjeta de
+      // inventario: ir a Captura y bajar a la tarjeta.
+      setView('captura');
       setTimeout(() => {
         const el = document.querySelector('#subir-pos-card');
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 120);
+      }, 350);
       return;
     }
     if (VIEWS.indexOf(v) !== -1) {
@@ -167,7 +168,7 @@ export default function App() {
                 exit={{ opacity: 0, y: -8 }}
                 transition={{ duration: 0.25, ease: 'easeOut' }}
               >
-                {view === 'panel' && <Panel query={query} onNavigate={navigate} />}
+                {view === 'panel' && <Panel query={query} />}
                 {view === 'vendedores' && <Vendedores />}
                 {view === 'captura' && <Captura />}
                 {view === 'horarios' && <Horarios />}
