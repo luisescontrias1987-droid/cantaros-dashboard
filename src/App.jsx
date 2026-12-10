@@ -73,16 +73,6 @@ export default function App() {
   }, [unlocked, user]);
 
   const navigate = useCallback((v) => {
-    if (v === 'subir-pos') {
-      // "Subir reporte POS" vive en Captura, debajo de la tarjeta de
-      // inventario: ir a Captura y bajar a la tarjeta.
-      setView('captura');
-      setTimeout(() => {
-        const el = document.querySelector('#subir-pos-card');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 350);
-      return;
-    }
     if (VIEWS.indexOf(v) !== -1) {
       const allowed = user ? ALLOWED_VIEWS[user.role] : VIEWS;
       setView(allowed.includes(v) ? v : 'reservaciones');
@@ -122,9 +112,10 @@ export default function App() {
   return (
     <div className="app-bg min-h-screen">
       <div className="mx-auto flex max-w-[1440px] gap-5 p-3 sm:p-4">
-        <Sidebar view={view} onNavigate={navigate} counts={counts} theme={theme} onThemeChange={setTheme} progress={progress} user={user} />
+        <Sidebar view={view} onNavigate={navigate} counts={counts} theme={theme} progress={progress} user={user} />
         <main className="flex-1 min-w-0 pb-28 lg:pb-8">
           <Topbar
+            view={view}
             query={query}
             onQuery={setQuery}
             weekOptions={d.weeks}
@@ -156,7 +147,7 @@ export default function App() {
           )}
           {booted && !d.liveError && user.role !== 'hostess' && (
             <div className="mt-4">
-              <Greeting onNavigate={navigate} />
+              <Greeting />
             </div>
           )}
           <div className="mt-4">
