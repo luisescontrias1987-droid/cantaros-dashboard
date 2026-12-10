@@ -1,16 +1,13 @@
-// Selector de tema con animación líquida (framer-motion, spring suave).
+// Selector de tema (solo vive en el header).
 // - ThemeSelector: botón desplegable para el header (desktop y móvil).
 //   El botón muestra siempre el icono del tema actual (luna/sol/gotas);
 //   el swatch (3 bolitas) y el nombre corto solo desde sm, para que en
 //   móvil se entienda qué es el control. En <640px el menú se desplaza
 //   para alinear su borde derecho con el del header (ver comentario
 //   junto al menú) y no salirse de la pantalla.
-//   Al abrir, el menú emerge del botón con morph de border-radius tipo
-//   gota/blob y la píldora compartida (layoutId) se desliza entre opciones.
-// - ThemeList: lista vertical para el sidebar, con la misma píldora.
+//   El menú abre como tarjeta rectangular redondeada (sin morph de
+//   gota/blob) y la opción activa lleva una píldora de resalte.
 // Cada opción muestra un mini swatch de su paleta (3 bolitas) + nombre.
-// La píldora usa un layoutId distinto por instancia (pillId) para que
-// dos selectores en pantalla no se roben la animación.
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, ChevronDown, Droplets, MoonStar, Sun } from 'lucide-react';
@@ -123,9 +120,9 @@ export function ThemeSelector({ theme, onChange, pillId }) {
             key="theme-menu"
             role="menu"
             aria-label="Temas"
-            initial={{ opacity: 0, scale: 0.55, y: -10, borderRadius: '46% 54% 52% 48% / 54% 48% 52% 46%' }}
-            animate={{ opacity: 1, scale: 1, y: 0, borderRadius: 20 }}
-            exit={{ opacity: 0, scale: 0.6, y: -8, borderRadius: '50% 50% 50% 50% / 50% 50% 50% 50%' }}
+            initial={{ opacity: 0, scale: 0.95, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95, y: -8 }}
             transition={SPRING}
             style={{ transformOrigin: 'top right' }}
             className="absolute right-[-80px] sm:right-0 top-full mt-2 w-64 max-w-[calc(100vw-2rem)] z-50 glass-strong rounded-[20px] p-2 shadow-2xl"
@@ -148,27 +145,6 @@ export function ThemeSelector({ theme, onChange, pillId }) {
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
-  );
-}
-
-export function ThemeList({ theme, onChange, pillId }) {
-  return (
-    <div role="radiogroup" aria-label="Tema">
-      <p className="px-3 pb-2 text-[11px] font-bold tracking-widest text-slate-400 dark:text-slate-500 uppercase">
-        Tema
-      </p>
-      <div className="space-y-1">
-        {THEMES.map((t) => (
-          <ThemeOption
-            key={t.id}
-            t={t}
-            active={theme === t.id}
-            onSelect={() => onChange(t.id)}
-            pillId={pillId || 'theme-pill-sidebar'}
-          />
-        ))}
-      </div>
     </div>
   );
 }

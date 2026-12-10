@@ -6,6 +6,7 @@ import { weekLabel, weekNum } from '../lib/utils.js';
 import { ThemeSelector } from './ThemeSelector.jsx';
 
 export default function Topbar({
+  view,
   query,
   onQuery,
   weekOptions,
@@ -20,6 +21,10 @@ export default function Topbar({
   onLogout,
 }) {
   const isHostess = user && user.role === 'hostess';
+  // El selector de semana y el periodo solo mueven el Panel: en las demás
+  // secciones se ocultan para no meter ruido (Inventario, Captura,
+  // Vendedores y Reservaciones tienen su propio selector de semana).
+  const showPanelControls = !isHostess && view === 'panel';
   return (
     <header className="glass-card safe-top sticky top-3 z-30 flex items-center gap-2 sm:gap-3 rounded-3xl px-3 sm:px-4 py-2.5">
       {!isHostess && (
@@ -35,7 +40,7 @@ export default function Topbar({
           />
         </div>
       )}
-      {!isHostess && (
+      {showPanelControls && (
         <div className="relative flex-1 sm:flex-none min-w-0">
           {/* Móvil: etiqueta corta ("Semana 49") para que no se recorte;
               el rango completo se ve en la tarjeta de periodo del Panel.
@@ -73,7 +78,7 @@ export default function Topbar({
           <ChevronDown size={16} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
         </div>
       )}
-      {!isHostess && (
+      {showPanelControls && (
         <div className="hidden md:flex rounded-full bg-slate-900/5 dark:bg-white/10 p-1 gap-1" role="group" aria-label="Periodo">
           {[
             { id: 'semana', label: 'Semana' },
