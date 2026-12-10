@@ -1,10 +1,10 @@
-// Saludo grande con fecha y acciones rápidas.
+// Saludo grande con fecha. Sin botones de acciones rápidas: las secciones
+// (Captura, Horarios) ya están en el menú lateral.
 import React from 'react';
 import { motion } from 'framer-motion';
-import { Upload, CalendarDays, PlusCircle } from 'lucide-react';
 import { greetingFor, MESES_LARGOS } from '../lib/utils.js';
 
-export default function Greeting({ onNavigate }) {
+export default function Greeting() {
   const now = new Date();
   const fecha =
     now.getDate() +
@@ -26,17 +26,6 @@ export default function Greeting({ onNavigate }) {
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
           {fecha} · Cántaros, Cazos y Cantares
         </p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="btn-primary" onClick={() => onNavigate('subir-pos')}>
-          <Upload size={16} /> Subir reporte POS
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => onNavigate('horarios')}>
-          <CalendarDays size={16} /> Ver horarios
-        </button>
-        <button type="button" className="btn-secondary" onClick={() => onNavigate('captura')}>
-          <PlusCircle size={16} /> Captura por mesero
-        </button>
       </div>
     </motion.div>
   );
