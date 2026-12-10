@@ -80,7 +80,7 @@ export function Modal({ open, onClose, title, children, wide }) {
             role="dialog"
             aria-modal="true"
             className={
-              'glass-card relative w-full rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl ' +
+              'glass-card relative w-full rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto overscroll-contain ' +
               (wide ? 'sm:max-w-2xl' : 'sm:max-w-md')
             }
             initial={{ y: 40, opacity: 0, scale: 0.98 }}
