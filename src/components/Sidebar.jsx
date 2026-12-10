@@ -11,7 +11,6 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
-import { ThemeList } from './ThemeSelector.jsx';
 import { ALLOWED_VIEWS } from '../lib/users.js';
 
 const GROUPS = [
@@ -40,7 +39,7 @@ const GROUPS = [
   },
 ];
 
-export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange, progress, user }) {
+export default function Sidebar({ view, onNavigate, counts, theme, progress, user }) {
   // Menú filtrado por rol: Hostess solo ve Reservaciones.
   const allowed = user ? ALLOWED_VIEWS[user.role] : GROUPS.flatMap((g) => g.items.map((it) => it.id));
   const visibleGroups = GROUPS.map((g) => ({ ...g, items: g.items.filter((it) => allowed.includes(it.id)) })).filter(
@@ -122,10 +121,6 @@ export default function Sidebar({ view, onNavigate, counts, theme, onThemeChange
           <p className="text-xs mt-2 opacity-75">{progress.caption}</p>
         </div>
       )}
-
-      <div className="mt-4">
-        <ThemeList theme={theme} onChange={onThemeChange} pillId="theme-pill-sidebar" />
-      </div>
     </aside>
   );
 }
