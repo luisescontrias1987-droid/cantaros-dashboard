@@ -19,7 +19,7 @@ import {
 } from '../lib/utils.js';
 import { drawReservationsCanvas } from '../lib/canvas.js';
 import { printReservationsPDF } from '../lib/print.js';
-import { Chip, Modal, WeekStepper } from './ui.jsx';
+import { Chip, ConfirmModal, Modal, WeekStepper } from './ui.jsx';
 
 // "7:00 PM" -> "19:00" (para precargar el input de hora al editar);
 // si ya viene en 24h se deja tal cual.
@@ -530,6 +530,8 @@ export default function Reservaciones({ canDelete = true }) {
   const [editEv, setEditEv] = useState(null);
   const [editVis, setEditVis] = useState(null);
   const [imgOpen, setImgOpen] = useState(false);
+  // Borrado con mantener-para-confirmar: { kind: 'reserva'|'visita', item }
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [imgUrl, setImgUrl] = useState('');
   const [status, setStatus] = useState('');
   const canvasRef = useRef(null);
@@ -821,7 +823,7 @@ export default function Reservaciones({ canDelete = true }) {
                     canDelete={canDelete}
                     onEdit={openEditEv}
                     onEstado={setEstadoReserva}
-                    onDelete={(ev) => d.deleteEvent(ev.id, d.reservacionesWeek)}
+                    onDelete={(ev) => setDeleteTarget({ kind: 'reserva', item: ev })}
                   />
                 ))}
               </div>
@@ -852,7 +854,7 @@ export default function Reservaciones({ canDelete = true }) {
                     days={days}
                     canDelete={canDelete}
                     onEdit={openEditVis}
-                    onDelete={(vv) => d.deleteVisita(vv.id, d.reservacionesWeek)}
+                    onDelete={(vv) => setDeleteTarget({ kind: 'visita', item: vv })}
                   />
                 ))}
               </div>
@@ -876,6 +878,36 @@ export default function Reservaciones({ canDelete = true }) {
           </a>
         )}
       </Modal>
+
+
+      <ConfirmModal
+        open={!!deleteTarget}
+        title={deleteTarget && deleteTarget.kind === 'visita' ? 'Eliminar visita' : 'Eliminar reservación'}
+        confirmLabel="Sí, eliminar"
+        danger
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={async () => {
+          const t = deleteTarget;
+          setDeleteTarget(null);
+          if (!t) return;
+          if (t.kind === 'visita') {
+            await d.deleteVisita(t.item.id, d.reservacionesWeek);
+            setStatus('Visita eliminada de la bitácora.');
+          } else {
+            await d.deleteEvent(t.item.id, d.reservacionesWeek);
+            setStatus('Reservación eliminada: ' + (t.item.titulo || '') + '.');
+          }
+        }}
+      >
+        <p>
+          {deleteTarget && deleteTarget.kind === 'visita' ? (
+            <>¿Eliminar la visita de <b>{deleteTarget.item.nombre || 'sin nombre'}</b> de la bitácora? Esto borra el registro; si solo no llegó, mejor cambia su estado.</>
+          ) : deleteTarget ? (
+            <>¿Eliminar la reservación de <b>{deleteTarget.item.titulo}</b>? Esto borra la ficha; si solo canceló o no llegó, mejor cambia su estado para que quede en el cierre del día.</>
+          ) : null}
+        </p>
+        <p className="mt-2 text-xs">Mantén presionado el botón de eliminar. Si sueltas antes, no se borra nada.</p>
+      </ConfirmModal>
 
       <Modal open={!!editEv} onClose={() => setEditEv(null)} title="Editar reservación" wide>
         {editEv ? (

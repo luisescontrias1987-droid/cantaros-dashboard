@@ -1,5 +1,5 @@
 // Piezas de UI compartidas: modales (confirmación y PIN), chips, títulos.
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { mondayOf, toISODate, weekLabel } from '../lib/utils.js';
@@ -107,11 +107,99 @@ export function Modal({ open, onClose, title, children, wide }) {
   );
 }
 
+
+// Botón "mantener para confirmar" para borrados destructivos: hay que
+// mantenerlo presionado ~1.2 s mientras se llena el relleno dorado/
+// terracota; si se suelta antes, se vacía y no pasa nada. Funciona con
+// dedo, mouse y teclado (mantener Enter o Espacio con el botón enfocado).
+export function HoldConfirmButton({ label, holdLabel, onConfirm, disabled, className }) {
+  const [progress, setProgress] = useState(0);
+  const [holding, setHolding] = useState(false);
+  const rafRef = useRef(null);
+  const startRef = useRef(0);
+  const doneRef = useRef(false);
+  const DURATION = 1200;
+
+  const stop = () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    setHolding(false);
+    if (!doneRef.current) setProgress(0);
+  };
+
+  const start = () => {
+    if (disabled || doneRef.current || rafRef.current) return;
+    setHolding(true);
+    startRef.current = performance.now() - progress * DURATION;
+    const tick = (now) => {
+      const p = Math.min(1, (now - startRef.current) / DURATION);
+      setProgress(p);
+      if (p >= 1) {
+        doneRef.current = true;
+        rafRef.current = null;
+        setHolding(false);
+        if (navigator.vibrate) navigator.vibrate(30);
+        onConfirm();
+        // Si el modal sigue abierto (p. ej. PIN incorrecto), el botón se
+        // reinicia para poder intentarlo de nuevo.
+        setTimeout(() => { doneRef.current = false; setProgress(0); }, 700);
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  };
+
+  useEffect(() => () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); }, []);
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      aria-label={(label || 'Eliminar') + '. Mantén presionado para confirmar.'}
+      className={
+        'relative overflow-hidden select-none touch-none justify-center ' +
+        (className || 'btn-danger')
+      }
+      style={{ WebkitUserSelect: 'none', WebkitTouchCallout: 'none' }}
+      onPointerDown={(e) => { e.preventDefault(); start(); }}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) { e.preventDefault(); start(); }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stop(); }
+      }}
+      onBlur={stop}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-0 left-0"
+        style={{
+          width: (progress * 100) + '%',
+          background: 'linear-gradient(90deg, #b4552d, #d9a441)',
+          transition: holding ? 'none' : 'width 0.25s ease-out',
+        }}
+      />
+      <span className="relative z-10 inline-flex items-center gap-1.5">
+        {progress > 0 && progress < 1
+          ? (holdLabel || 'Sigue manteniendo…')
+          : (label || 'Mantén para eliminar')}
+      </span>
+    </button>
+  );
+}
+
 // Modal de PIN: el PIN 2026 es solo una guarda contra borrados por
 // accidente en el cliente, NO seguridad real. Ver README.
 export function PinModal({ open, title, message, onCancel, onOk, error }) {
   const [pin, setPin] = useState('');
   const [localError, setLocalError] = useState('');
+  const holdWrapRef = useRef(null);
   React.useEffect(() => {
     if (open) {
       setPin('');
@@ -131,8 +219,10 @@ export function PinModal({ open, title, message, onCancel, onOk, error }) {
         onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
         onKeyDown={(e) => {
           if (e.key === 'Enter') {
-            if (pin.length === 0) return;
-            onOk(pin);
+            e.preventDefault();
+            if (pin.length === 0) { setLocalError('Escribe el PIN.'); return; }
+            const btn = holdWrapRef.current && holdWrapRef.current.querySelector('button');
+            if (btn) btn.focus();
           }
         }}
         autoFocus
@@ -140,23 +230,26 @@ export function PinModal({ open, title, message, onCancel, onOk, error }) {
       {(error || localError) && (
         <p className="mt-2 text-sm font-semibold text-red-600">{error || localError}</p>
       )}
+      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+        Escribe el PIN y mantén presionado el botón de eliminar. Si sueltas antes, no se borra nada.
+      </p>
       <div className="mt-4 flex gap-2">
         <button type="button" className="btn-secondary flex-1" onClick={onCancel}>
           Cancelar
         </button>
-        <button
-          type="button"
-          className="btn-danger flex-1"
-          onClick={() => {
-            if (!pin) {
-              setLocalError('Escribe el PIN.');
-              return;
-            }
-            onOk(pin);
-          }}
-        >
-          Confirmar
-        </button>
+        <span ref={holdWrapRef} className="flex-1 flex">
+          <HoldConfirmButton
+            className="btn-danger flex-1"
+            label="Mantén para eliminar"
+            onConfirm={() => {
+              if (!pin) {
+                setLocalError('Escribe el PIN.');
+                return;
+              }
+              onOk(pin);
+            }}
+          />
+        </span>
       </div>
     </Modal>
   );
@@ -170,9 +263,17 @@ export function ConfirmModal({ open, title, children, confirmLabel, onCancel, on
         <button type="button" className="btn-secondary flex-1" onClick={onCancel}>
           Cancelar
         </button>
-        <button type="button" className={(danger ? 'btn-danger' : 'btn-primary') + ' flex-1'} onClick={onConfirm}>
-          {confirmLabel || 'Confirmar'}
-        </button>
+        {danger ? (
+          <HoldConfirmButton
+            className="btn-danger flex-1"
+            label={confirmLabel ? 'Mantén: ' + confirmLabel : 'Mantén para eliminar'}
+            onConfirm={onConfirm}
+          />
+        ) : (
+          <button type="button" className="btn-primary flex-1" onClick={onConfirm}>
+            {confirmLabel || 'Confirmar'}
+          </button>
+        )}
       </div>
     </Modal>
   );
