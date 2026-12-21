@@ -8,6 +8,15 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      // A prueba y error unos meses: el service worker precacheaba el
+      // index.html y quien ya visitó la app veía la versión vieja tras
+      // cada despliegue. selfDestroying genera un sw.js que se
+      // desregistra y limpia sus cachés en los clientes que ya lo tienen;
+      // la frescura queda en manos de los encabezados de vercel.json
+      // (HTML sin caché, assets con hash inmutables) y del aviso de
+      // versión nueva (src/components/UpdateBanner.jsx). Cuando la app
+      // se estabilice se puede reactivar la PWA quitando esta línea.
+      selfDestroying: true,
       registerType: 'autoUpdate',
       includeAssets: ['logo-cantaros.png', 'icons/icon-192.png', 'icons/icon-512.png'],
       manifest: {
