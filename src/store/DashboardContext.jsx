@@ -543,14 +543,17 @@ export function DashboardProvider({ children }) {
       if (idx.clave == null || idx.cantidad == null || idx.venta_total == null) {
         throw new Error('El archivo no trae las columnas del reporte (CLAVE, CANTIDAD, VENTA_TOTAL).');
       }
-      const staging = [];
-      const sales = [];
+      const stagingByClave = {};
+      const salesByClave = {};
       const noCost = [];
       for (let i = headerAt + 1; i < rows.length; i++) {
         const r = rows[i];
         const clave = String(pick(r, idx, ['clave']) || '').trim();
         if (!clave) continue;
-        staging.push({
+        // La importación también guarda una fila por semana+clave: si Soft
+        // repite la clave, se suman cantidades y totales y la descripción
+        // conserva ambos productos.
+        const st = {
           week_start: week,
           clave,
           descripcion: pick(r, idx, ['descripcion']) || null,
@@ -565,39 +568,62 @@ export function DashboardProvider({ children }) {
           precio_de_catalogo: num(pick(r, idx, ['precio_de_catalogo'])),
           venta_total_precio_catalogo: num(pick(r, idx, ['venta_total_precio_catalogo'])),
           tasa_iva: num(pick(r, idx, ['tasa_iva'])),
-        });
+        };
+        const prevSt = stagingByClave[clave];
+        if (prevSt) {
+          if (st.descripcion && prevSt.descripcion && !prevSt.descripcion.includes(st.descripcion)) {
+            prevSt.descripcion += ' + ' + st.descripcion;
+          }
+          prevSt.cantidad += st.cantidad;
+          prevSt.venta_total += st.venta_total;
+          prevSt.costo_total += st.costo_total;
+          prevSt.venta_costo += st.venta_costo;
+          prevSt.venta_total_precio_catalogo += st.venta_total_precio_catalogo;
+          prevSt.precio = prevSt.cantidad ? prevSt.venta_total / prevSt.cantidad : st.precio;
+          prevSt.precio_de_venta = prevSt.precio;
+        } else {
+          stagingByClave[clave] = st;
+        }
         // Mapa efectivo (estático + BD): las claves mapeadas desde el
         // editor en Captura ya aplican a las subidas nuevas.
         const map = (stateRef.current.effectivePosMap || POS_MAP)[clave];
         const qty = num(pick(r, idx, ['cantidad']));
         const price = num(pick(r, idx, ['precio']));
         const total = num(pick(r, idx, ['venta_total']));
-        if (map) {
-          sales.push({
-            week_start: week,
-            product_clave: map[0],
-            pos_clave: clave,
-            qty,
-            unit_price: price,
-            unit_cost: map[1],
-            total,
-            source: 'soft_restaurant',
-          });
-          if (map[1] == null) noCost.push(pick(r, idx, ['descripcion']) || clave);
+        // Soft puede repetir una clave para dos productos (ej. 17002 en
+        // semana 51). weekly_sales guarda una fila por semana+clave, así
+        // que se suman cantidad y venta; el precio unitario queda
+        // ponderado. La descripción de la importación conserva ambos productos.
+        const prev = salesByClave[clave];
+        if (prev) {
+          prev.qty += qty;
+          prev.total += total;
+          prev.unit_price = prev.qty ? prev.total / prev.qty : price;
         } else {
-          sales.push({
+          salesByClave[clave] = {
             week_start: week,
-            product_clave: null,
+            product_clave: map ? map[0] : null,
             pos_clave: clave,
             qty,
             unit_price: price,
-            unit_cost: null,
+            unit_cost: map ? map[1] : null,
             total,
             source: 'soft_restaurant',
-          });
+          };
+        }
+        if ((!map || map[1] == null) && !noCost.includes(pick(r, idx, ['descripcion']) || clave)) {
           noCost.push(pick(r, idx, ['descripcion']) || clave);
         }
       }
+      const staging = Object.values(stagingByClave);
+      const sales = Object.values(salesByClave);
+      // Re-subir la misma semana reemplaza la importación anterior en vez
+      // de duplicarla o tronar a medias contra el índice único.
+      await sb('ventas_pos_import', { method: 'DELETE', query: { week_start: 'eq.' + week } });
+      await sb('weekly_sales', {
+        method: 'DELETE',
+        query: { week_start: 'eq.' + week, source: 'eq.soft_restaurant' },
+      });
       await sbChunks('ventas_pos_import', staging);
       await sbChunks('weekly_sales', sales);
       await loadAll();
