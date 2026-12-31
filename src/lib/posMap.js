@@ -460,4 +460,19 @@ export const POS_MAP = {
   "16155": ["B064", 6.0], // VASO CHAMUCA
   "910017": ["B178", 22.0], // AGUA TONICA O QUINA
   "16184": ["B145", 26.91], // TANQUERAY COPEO
+  // Postres 30 dic 2026: Joms costo $60, venta $150. Base generica B191 Postre del dia (grupo Postres); flan B190.
+  "15020": ["B191", 60.0], // HELADO COCO
+  "15011": ["B191", 60.0], // COPA VAINILLA FRESA
+  "15013": ["B191", 60.0], // COPA CAPUCHINO
+  "15014": ["B191", 60.0], // COPA NUEZ
+  "15021": ["B191", 60.0], // HELADO ELOTE
+  "15015": ["B191", 60.0], // COPA ZARZAMORA
+  "15017": ["B191", 60.0], // HELADO PINA
+  "15018": ["B191", 60.0], // HELADO MELON
+  "15004": ["B190", 60.0], // FLAN
+  "15003": ["B191", 60.0], // PASTEL DE CHOCOLATE
+  "15019": ["B191", 60.0], // HELADO NARANJA
+  "15005": ["B191", 60.0], // PASTEL LOTUS
+  "15006": ["B191", 60.0], // POSTRE DEL DIA
+  "15002": ["B191", 60.0], // CARLOTA
 };
